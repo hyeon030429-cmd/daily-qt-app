@@ -12,6 +12,10 @@ import {
   LogOut,
   PlusCircle,
   Loader2,
+  ArrowLeft,
+  MessageCircle,
+  Send,
+  Trash2,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -40,6 +44,15 @@ interface Reflection {
   created_at: string;
 }
 
+interface ReflectionComment {
+  id: number;
+  reflection_id: number;
+  author_name: string;
+  group_name: string;
+  content: string;
+  created_at: string;
+}
+
 export default function DailyQTApp() {
   const getTodayDate = () => {
     const now = new Date();
@@ -49,11 +62,14 @@ export default function DailyQTApp() {
 
   const [todayDate, setTodayDate] = useState<string>(getTodayDate());
 
-  const [user, setUser] = useState<{ name: string; group: string } | null>(null);
+  const [user, setUser] = useState<{ name: string; group: string; isAdmin?: boolean } | null>(null);
+  const [isSignUpMode, setIsSignUpMode] = useState(false);
+
   const [inviteCode, setInviteCode] = useState("");
   const [nameInput, setNameInput] = useState("");
-  const [groupInput, setGroupInput] = useState("1조");
+  const [groupInput, setGroupInput] = useState("1셀");
   const [pinInput, setPinInput] = useState("");
+  const [pinConfirmInput, setPinConfirmInput] = useState("");
   const [loginError, setLoginError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
@@ -68,6 +84,9 @@ export default function DailyQTApp() {
   const [likedIds, setLikedIds] = useState<number[]>([]);
   const [filterMyGroup, setFilterMyGroup] = useState(false);
   const [myHistoryDates, setMyHistoryDates] = useState<string[]>([]);
+  const [commentsByReflection, setCommentsByReflection] = useState<Record<number, ReflectionComment[]>>({});
+  const [commentInputs, setCommentInputs] = useState<Record<number, string>>({});
+  const [openCommentsIds, setOpenCommentsIds] = useState<number[]>([]);
 
   const [adminDate, setAdminDate] = useState(getTodayDate());
   const [adminTitle, setAdminTitle] = useState("");
@@ -124,6 +143,26 @@ export default function DailyQTApp() {
 
       if (reflectionsData) {
         setFeedList(reflectionsData);
+
+        const reflectionIds = reflectionsData.map((r) => r.id);
+        if (reflectionIds.length > 0) {
+          const { data: commentsData } = await supabase
+            .from("reflection_comments")
+            .select("*")
+            .in("reflection_id", reflectionIds)
+            .order("created_at", { ascending: true });
+
+          if (commentsData) {
+            const grouped: Record<number, ReflectionComment[]> = {};
+            commentsData.forEach((c) => {
+              if (!grouped[c.reflection_id]) grouped[c.reflection_id] = [];
+              grouped[c.reflection_id].push(c);
+            });
+            setCommentsByReflection(grouped);
+          }
+        } else {
+          setCommentsByReflection({});
+        }
       }
     }
     setIsLoadingQT(false);
@@ -143,14 +182,11 @@ export default function DailyQTApp() {
     }
   };
 
+  // 로그인 처리 (기존 가입자 전용)
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (inviteCode.trim().toLowerCase() !== "grace2026") {
-      setLoginError("초대 코드가 올바르지 않습니다. (테스트 코드: grace2026)");
-      return;
-    }
     if (!nameInput.trim() || pinInput.length !== 4) {
-      setLoginError("이름과 숫자 4자리 PIN을 정확히 입력해주세요.");
+      setLoginError("이름과 숫자 4자리 비밀번호를 정확히 입력해주세요.");
       return;
     }
 
@@ -163,7 +199,6 @@ export default function DailyQTApp() {
       .from("qt_users")
       .select("*")
       .eq("name", cleanName)
-      .eq("group_name", groupInput)
       .maybeSingle();
 
     if (fetchError) {
@@ -172,34 +207,98 @@ export default function DailyQTApp() {
       return;
     }
 
-    if (existingUser) {
-      if (existingUser.pin !== pinInput) {
-        setLoginError("기존에 설정한 4자리 PIN 번호와 일치하지 않습니다.");
-        setIsLoggingIn(false);
-        return;
-      }
-    } else {
-      const { error: insertError } = await supabase.from("qt_users").insert({
-        name: cleanName,
-        group_name: groupInput,
-        pin: pinInput,
-      });
-      if (insertError) {
-        setLoginError("등록 중 오류가 발생했습니다: " + insertError.message);
-        setIsLoggingIn(false);
-        return;
-      }
+    if (!existingUser) {
+      setLoginError("등록되지 않은 이름입니다. 아래 '회원가입'을 먼저 진행해주세요.");
+      setIsLoggingIn(false);
+      return;
     }
 
-    const userObj = { name: cleanName, group: groupInput };
+    if (existingUser.pin !== pinInput) {
+      setLoginError("비밀번호가 일치하지 않습니다.");
+      setIsLoggingIn(false);
+      return;
+    }
+
+    const userObj = { name: existingUser.name, group: existingUser.group_name, isAdmin: Boolean(existingUser.is_admin) };
     localStorage.setItem("qt_user", JSON.stringify(userObj));
     setUser(userObj);
     setIsLoggingIn(false);
   };
 
+  // 회원가입 처리 (신규 가입자 전용)
+  const handleSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (inviteCode.trim().toLowerCase() !== "grace2026") {
+      setLoginError("교회 초대 코드가 올바르지 않습니다.");
+      return;
+    }
+    if (!nameInput.trim()) {
+      setLoginError("이름을 입력해주세요.");
+      return;
+    }
+    if (pinInput.length !== 4) {
+      setLoginError("비밀번호는 숫자 4자리로 설정해주세요.");
+      return;
+    }
+    if (pinInput !== pinConfirmInput) {
+      setLoginError("비밀번호와 비밀번호 확인이 일치하지 않습니다.");
+      return;
+    }
+
+    setIsLoggingIn(true);
+    setLoginError("");
+
+    const cleanName = nameInput.trim();
+
+    const { data: duplicateUser, error: checkError } = await supabase
+      .from("qt_users")
+      .select("id")
+      .eq("name", cleanName)
+      .maybeSingle();
+
+    if (checkError) {
+      setLoginError("서버 연결 오류가 발생했습니다. 잠시 후 다시 시도해주세요.");
+      setIsLoggingIn(false);
+      return;
+    }
+
+    if (duplicateUser) {
+      setLoginError("이미 등록된 이름입니다. 동명이인인 경우 이름 뒤에 구분자(예: 홍길동B)를 붙여주세요.");
+      setIsLoggingIn(false);
+      return;
+    }
+
+    const { error: insertError } = await supabase.from("qt_users").insert({
+      name: cleanName,
+      group_name: groupInput,
+      pin: pinInput,
+    });
+
+    if (insertError) {
+      setLoginError("회원가입 중 오류가 발생했습니다: " + insertError.message);
+      setIsLoggingIn(false);
+      return;
+    }
+
+    const userObj = { name: cleanName, group: groupInput, isAdmin: false };
+    localStorage.setItem("qt_user", JSON.stringify(userObj));
+    setUser(userObj);
+    setIsLoggingIn(false);
+  };
+
+  const switchAuthMode = (toSignUp: boolean) => {
+    setIsSignUpMode(toSignUp);
+    setLoginError("");
+    setPinInput("");
+    setPinConfirmInput("");
+  };
+
   const handleLogout = () => {
     localStorage.removeItem("qt_user");
     setUser(null);
+    setIsSignUpMode(false);
+    setPinInput("");
+    setPinConfirmInput("");
     setActiveTab("qt");
   };
 
@@ -244,6 +343,54 @@ export default function DailyQTApp() {
     localStorage.setItem("qt_liked_ids", JSON.stringify(nextLikes));
 
     await supabase.from("reflections").update({ amen_count: newCount }).eq("id", item.id);
+  };
+
+const toggleCommentBox = (reflectionId: number) => {
+    setOpenCommentsIds((prev) =>
+      prev.includes(reflectionId) ? prev.filter((id) => id !== reflectionId) : [...prev, reflectionId]
+    );
+  };
+
+  const handleAddComment = async (reflectionId: number) => {
+    if (!user) return;
+    const text = (commentInputs[reflectionId] || "").trim();
+    if (!text) return;
+
+    const { data, error } = await supabase
+      .from("reflection_comments")
+      .insert({
+        reflection_id: reflectionId,
+        author_name: user.name,
+        group_name: user.group,
+        content: text,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      setCommentsByReflection((prev) => ({
+        ...prev,
+        [reflectionId]: [...(prev[reflectionId] || []), data],
+      }));
+      setCommentInputs((prev) => ({ ...prev, [reflectionId]: "" }));
+      if (!openCommentsIds.includes(reflectionId)) {
+        setOpenCommentsIds((prev) => [...prev, reflectionId]);
+      }
+    } else {
+      alert("댓글 등록 중 오류가 발생했습니다: " + error?.message);
+    }
+  };
+
+  const handleDeleteComment = async (reflectionId: number, commentId: number) => {
+    if (!window.confirm("정말 지우시겠습니까?")) return;
+
+    const { error } = await supabase.from("reflection_comments").delete().eq("id", commentId);
+    if (!error) {
+      setCommentsByReflection((prev) => ({
+        ...prev,
+        [reflectionId]: (prev[reflectionId] || []).filter((c) => c.id !== commentId),
+      }));
+    }
   };
 
   const handleAdminSubmit = async (e: React.FormEvent) => {
@@ -302,76 +449,152 @@ export default function DailyQTApp() {
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-white">
             <BookOpen className="h-6 w-6" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">청년부 매일 QT</h1>
-          <p className="mt-1 text-sm text-slate-500">하루 3분, 말씀으로 여는 청년부 공동체</p>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">송정 청년부 매일 QT</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {isSignUpMode ? "새 회원 정보를 등록해주세요" : "하루 3분, 말씀으로 여는 청년부 공동체"}
+          </p>
         </div>
 
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">교회 초대 코드</label>
-            <input
-              type="text"
-              placeholder="예: grace2026"
-              value={inviteCode}
-              onChange={(e) => setInviteCode(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
-            />
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div className="col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">이름 (닉네임)</label>
+        {!isSignUpMode ? (
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="mb-1 ml-2 block text-xs font-semibold text-slate-700"> 이름</label>
               <input
                 type="text"
-                placeholder="홍길동"
+                placeholder="예) 홍길동"
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
               />
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">소속 조</label>
-              <select
-                value={groupInput}
-                onChange={(e) => setGroupInput(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2.5 text-sm outline-none focus:border-slate-900"
+              <label className="mb-1 ml-2 block text-xs font-semibold text-slate-700">비밀번호 (숫자 4자리)</label>
+              <div className="relative">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="••••"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value.replace(/[^0-9]/g, ""))}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm tracking-widest outline-none focus:border-slate-900"
+                />
+                <Lock className="absolute right-3.5 top-3 h-4 w-4 text-slate-400" />
+              </div>
+            </div>
+
+            {loginError && <p className="text-xs font-medium text-rose-600">{loginError}</p>}
+
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="mt-2 flex w-full items-center justify-center rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+            >
+              {isLoggingIn ? <Loader2 className="h-4 w-4 animate-spin" /> : "로그인"}
+            </button>
+
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => switchAuthMode(true)}
+                className="flex w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
               >
-                {["1조", "2조", "3조", "4조", "5조", "임원"].map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
+                회원가입
+              </button>
             </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">간편 PIN 번호 (숫자 4자리)</label>
-            <div className="relative">
+          </form>
+        ) : (
+          <form onSubmit={handleSignUp} className="space-y-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">교회 초대 코드</label>
               <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                placeholder="••••"
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value.replace(/[^0-9]/g, ""))}
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm tracking-widest outline-none focus:border-slate-900"
+                type="text"
+                placeholder="초대 코드 입력"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
               />
-              <Lock className="absolute right-3.5 top-3 h-4 w-4 text-slate-400" />
             </div>
-            <p className="mt-1 text-[11px] text-slate-400">* 첫 접속 시 입력한 4자리 숫자가 본인 비밀번호로 자동 등록됩니다.</p>
-          </div>
 
-          {loginError && <p className="text-xs font-medium text-rose-600">{loginError}</p>}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-2">
+                <label className="mb-1 ml-2 block text-xs font-semibold text-slate-700">이름</label>
+                <input
+                  type="text"
+                  placeholder="예) 홍길동"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">소속 셀</label>
+                <select
+                  value={groupInput}
+                  onChange={(e) => setGroupInput(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2.5 text-sm outline-none focus:border-slate-900"
+                >
+                  {["1셀", "2셀", "3셀", "4셀", "5셀", "목회자", "간사"].map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-          <button
-            type="submit"
-            disabled={isLoggingIn}
-            className="mt-2 flex w-full items-center justify-center rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
-          >
-            {isLoggingIn ? <Loader2 className="h-4 w-4 animate-spin" /> : "시작하기"}
-          </button>
-        </form>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">비밀번호 (숫자 4자리)</label>
+              <div className="relative">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="••••"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value.replace(/[^0-9]/g, ""))}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm tracking-widest outline-none focus:border-slate-900"
+                />
+                <Lock className="absolute right-3.5 top-3 h-4 w-4 text-slate-400" />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">비밀번호 확인</label>
+              <div className="relative">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="••••"
+                  value={pinConfirmInput}
+                  onChange={(e) => setPinConfirmInput(e.target.value.replace(/[^0-9]/g, ""))}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm tracking-widest outline-none focus:border-slate-900"
+                />
+                <Lock className="absolute right-3.5 top-3 h-4 w-4 text-slate-400" />
+              </div>
+            </div>
+
+            {loginError && <p className="text-xs font-medium text-rose-600">{loginError}</p>}
+
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="mt-2 flex w-full items-center justify-center rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+            >
+              {isLoggingIn ? <Loader2 className="h-4 w-4 animate-spin" /> : "가입 완료"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchAuthMode(false)}
+              className="flex w-full items-center justify-center gap-1 py-2 text-xs font-medium text-slate-500 hover:text-slate-800"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> 로그인 화면으로 돌아가기
+            </button>
+          </form>
+        )}
       </div>
     );
   }
@@ -383,7 +606,7 @@ export default function DailyQTApp() {
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/90 px-5 py-3.5 backdrop-blur">
         <div>
           <span className="text-[11px] font-medium text-slate-400">{todayQT?.qt_date || todayDate}</span>
-          <h1 className="text-base font-bold text-slate-900">청년부 매일 QT</h1>
+          <h1 className="text-base font-bold text-slate-900">송정 청년부 매일 QT</h1>
         </div>
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
@@ -490,6 +713,9 @@ export default function DailyQTApp() {
             <div className="space-y-3">
               {displayedFeed.map((item) => {
                 const isLiked = likedIds.includes(item.id);
+                const itemComments = commentsByReflection[item.id] || [];
+                const isCommentsOpen = openCommentsIds.includes(item.id);
+
                 return (
                   <div key={item.id} className="space-y-2.5 rounded-2xl border border-slate-100 bg-white p-4 shadow-2xs">
                     <div className="flex items-center justify-between">
@@ -508,7 +734,8 @@ export default function DailyQTApp() {
 
                     <p className="text-sm leading-relaxed text-slate-800">{item.content}</p>
 
-                    <div className="pt-1">
+                    {/* 아멘 & 댓글 버튼 줄 */}
+                    <div className="flex items-center gap-2 pt-1">
                       <button
                         onClick={() => toggleAmen(item)}
                         className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
@@ -518,10 +745,83 @@ export default function DailyQTApp() {
                         <Heart className={`h-3.5 w-3.5 ${isLiked ? "fill-rose-500 text-rose-500" : ""}`} />
                         아멘 {item.amen_count}
                       </button>
+
+                      <button
+                        onClick={() => toggleCommentBox(item.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                          isCommentsOpen
+                            ? "bg-slate-100 text-slate-700"
+                            : "bg-slate-50 text-slate-500 hover:bg-slate-100"
+                        }`}
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        댓글 {itemComments.length}
+                      </button>
                     </div>
+
+                    {/* 댓글 목록 및 입력창 (댓글이 있거나 댓글 버튼을 눌렀을 때 표시) */}
+                    {isCommentsOpen && (
+                      <div className="mt-2 space-y-2 border-t border-slate-100 pt-2.5">
+                        {itemComments.map((c) => {
+                          const canDelete =
+                            (c.author_name === user.name && c.group_name === user.group) || Boolean(user.isAdmin);
+                          return (
+                            <div
+                              key={c.id}
+                              className="flex items-start justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs"
+                            >
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-semibold text-slate-800">
+                                    {c.group_name} · {c.author_name}
+                                  </span>
+                                  <span className="text-[10px] text-slate-400">{formatTime(c.created_at)}</span>
+                                </div>
+                                <p className="leading-relaxed text-slate-700">{c.content}</p>
+                              </div>
+                              {canDelete && (
+                                <button
+                                  onClick={() => handleDeleteComment(item.id, c.id)}
+                                  title="댓글 삭제"
+                                  className="p-1 text-slate-400 hover:text-rose-500"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {/* 댓글 입력 폼 */}
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <input
+                            type="text"
+                            placeholder="따뜻한 격려의 댓글을 남겨보세요..."
+                            value={commentInputs[item.id] || ""}
+                            onChange={(e) =>
+                              setCommentInputs((prev) => ({ ...prev, [item.id]: e.target.value }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                e.preventDefault();
+                                handleAddComment(item.id);
+                              }
+                            }}
+                            className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-slate-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddComment(item.id)}
+                            className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-white hover:bg-slate-800"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
-              })}
+              })} 
             </div>
           )}
         </main>
@@ -559,9 +859,9 @@ export default function DailyQTApp() {
         </main>
       )}
 
-      {activeTab === "admin" && user.group === "임원" && (
+      {activeTab === "admin" && user.isAdmin && (
         <main className="flex-1 space-y-4 px-5 py-6">
-          <h2 className="text-base font-bold text-slate-900">임원용 QT 본문 등록</h2>
+          <h2 className="text-base font-bold text-slate-900"> QT 본문 등록</h2>
           <form onSubmit={handleAdminSubmit} className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">날짜</label>
@@ -644,7 +944,7 @@ export default function DailyQTApp() {
           }`}
         >
           <Users className="h-5 w-5" />
-          나눔 피드
+          묵상 나눔
         </button>
         <button
           onClick={() => setActiveTab("my")}
@@ -655,7 +955,7 @@ export default function DailyQTApp() {
           <User className="h-5 w-5" />
           내 기록
         </button>
-        {user.group === "임원" && (
+        {user.isAdmin && (
           <button
             onClick={() => setActiveTab("admin")}
             className={`flex flex-1 flex-col items-center gap-1 text-[11px] font-medium ${
