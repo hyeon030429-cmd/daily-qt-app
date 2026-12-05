@@ -995,35 +995,32 @@ const verseTextSizeClass =
             이전 날
           </button>
 
-          <div className="relative flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  dateInputRef.current?.showPicker();
-                } catch {
-                  dateInputRef.current?.click();
-                }
-              }}
-              title="날짜 선택"
-              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-bold text-slate-800 transition hover:bg-white active:scale-95"
-            >
+          <div className="relative flex items-center justify-center rounded-xl px-3 py-1.5 transition hover:bg-white active:scale-95">
+            {/* 눈에 보이는 날짜 글씨와 아이콘 */}
+            <div className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
               <span>{formatDateWithDay(selectedDate)}</span>
               <Calendar className="h-3.5 w-3.5 text-slate-400" />
-            </button>
+            </div>
 
+            {/* 화면 전체 영역을 덮어 손가락이 직접 누르게 하는 투명 input */}
             <input
               ref={dateInputRef}
               type="date"
               value={selectedDate}
               max={todayDate}
+              aria-label="날짜 선택"
+              onClick={() => {
+                try {
+                  dateInputRef.current?.showPicker();
+                } catch {}
+              }}
               onChange={(e) => {
                 if (e.target.value) {
                   setSelectedDate(e.target.value);
                   setSelectedVerse("");
                 }
               }}
-              className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+              className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
             />
           </div>
 
