@@ -1479,12 +1479,18 @@ const verseTextSizeClass =
           <form onSubmit={handleAdminSubmit} className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">날짜</label>
-              <input
-                type="date"
-                value={adminDate}
-                onChange={(e) => setAdminDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
+              <div className="relative flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900">
+                <span>{formatDateWithDay(adminDate)}</span>
+                <Calendar className="h-4 w-4 text-slate-400" />
+                <input
+                  type="date"
+                  value={adminDate}
+                  onChange={(e) => {
+                    if (e.target.value) setAdminDate(e.target.value);
+                  }}
+                  className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                />
+              </div>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">QT 제목</label>
