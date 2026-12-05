@@ -5,17 +5,27 @@ import {
   BookOpen,
   Users,
   User,
-  CheckCircle2,
   Heart,
-  Sparkles,
-  Lock,
-  LogOut,
-  PlusCircle,
-  Loader2,
-  ArrowLeft,
   MessageCircle,
   Send,
   Trash2,
+  LogOut,
+  Loader2,
+  CheckCircle2,
+  Plus,
+  Calendar,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  ArrowLeft,
+  Sparkles,
+  PlusCircle,
+  Settings,
+  KeyRound,
+  Share2,
+  Smartphone,
+  X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -60,6 +70,14 @@ export default function DailyQTApp() {
     return kst.toISOString().split("T")[0];
   };
 
+  const formatDateWithDay = (dateStr: string) => {
+    if (!dateStr) return "";
+    const [year, month, day] = dateStr.split("-").map(Number);
+    const dateObj = new Date(year, month - 1, day);
+    const days = ["주일", "월", "화", "수", "목", "금", "토"];
+    return `${dateStr} (${days[dateObj.getDay()]})`;
+  };
+
   const [todayDate, setTodayDate] = useState<string>(getTodayDate());
 
   const [user, setUser] = useState<{ name: string; group: string; isAdmin?: boolean } | null>(null);
@@ -83,7 +101,22 @@ export default function DailyQTApp() {
   const [feedList, setFeedList] = useState<Reflection[]>([]);
   const [likedIds, setLikedIds] = useState<number[]>([]);
   const [filterMyGroup, setFilterMyGroup] = useState(false);
+  const [historyViewMode, setHistoryViewMode] = useState<"calendar" | "list">("calendar");
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
   const [myHistoryDates, setMyHistoryDates] = useState<string[]>([]);
+  const [myHistoryMap, setMyHistoryMap] = useState<Record<string, Reflection>>({});
+  const [selectedHistoryDate, setSelectedHistoryDate] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [fontSize, setFontSize] = useState<"sm" | "base" | "lg">("base");
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [currentPinInput, setCurrentPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [confirmPinInput, setConfirmPinInput] = useState("");
+  const [isChangingPin, setIsChangingPin] = useState(false);
+  const [showInstallModal, setShowInstallModal] = useState(false);
   const [commentsByReflection, setCommentsByReflection] = useState<Record<number, ReflectionComment[]>>({});
   const [commentInputs, setCommentInputs] = useState<Record<number, string>>({});
   const [openCommentsIds, setOpenCommentsIds] = useState<number[]>([]);
@@ -114,21 +147,11 @@ export default function DailyQTApp() {
 
   const fetchQTAndFeed = async () => {
     setIsLoadingQT(true);
-    let { data: qtData } = await supabase
+    const { data: qtData } = await supabase
       .from("daily_qts")
       .select("*")
       .eq("qt_date", todayDate)
       .maybeSingle();
-
-    if (!qtData) {
-      const { data: latestQT } = await supabase
-        .from("daily_qts")
-        .select("*")
-        .order("qt_date", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      qtData = latestQT;
-    }
 
     if (qtData) {
       setTodayQT(qtData);
@@ -164,6 +187,11 @@ export default function DailyQTApp() {
           setCommentsByReflection({});
         }
       }
+    } else {
+      setTodayQT(null);
+      setSelectedVerse("");
+      setFeedList([]);
+      setCommentsByReflection({});
     }
     setIsLoadingQT(false);
   };
@@ -172,13 +200,18 @@ export default function DailyQTApp() {
     if (!user) return;
     const { data } = await supabase
       .from("reflections")
-      .select("qt_date")
+      .select("*")
       .eq("author_name", user.name)
-      .eq("group_name", user.group);
+      .eq("group_name", user.group)
+      .order("qt_date", { ascending: false });
 
     if (data) {
-      const uniqueDates = Array.from(new Set(data.map((d) => d.qt_date)));
-      setMyHistoryDates(uniqueDates);
+      const map: Record<string, Reflection> = {};
+      data.forEach((item) => {
+        map[item.qt_date] = item;
+      });
+      setMyHistoryMap(map);
+      setMyHistoryDates(Object.keys(map));
     }
   };
 
@@ -300,6 +333,98 @@ export default function DailyQTApp() {
     setPinInput("");
     setPinConfirmInput("");
     setActiveTab("qt");
+  };
+
+// 저장된 글자 크기 불러오기
+  useEffect(() => {
+    const savedSize = localStorage.getItem("qt_font_size");
+    if (savedSize === "sm" || savedSize === "base" || savedSize === "lg") {
+      setFontSize(savedSize);
+    }
+  }, []);
+
+  const handleFontSizeChange = (size: "sm" | "base" | "lg") => {
+    setFontSize(size);
+    localStorage.setItem("qt_font_size", size);
+  };
+
+  // 오늘의 QT 링크 공유
+  const handleShareQT = async () => {
+    setIsSettingsOpen(false);
+    const shareTitle = todayQT
+      ? `[송정 청년부 매일 QT] ${todayQT.passage} - ${todayQT.title}`
+      : `[송정 청년부 매일 QT] 오늘의 말씀을 함께 묵상해요!`;
+    const shareUrl = window.location.origin;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: shareTitle, text: shareTitle, url: shareUrl });
+        return;
+      } catch {
+        // 사용자가 공유 창을 닫은 경우 무시
+      }
+    }
+
+    await navigator.clipboard.writeText(`${shareTitle}\n${shareUrl}`);
+    alert("오늘의 QT 주소가 복사되었습니다. 카카오톡에 붙여넣어 공유해보세요!");
+  };
+
+  // 비밀번호(PIN) 변경
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (!currentPinInput || !newPinInput || !confirmPinInput) {
+      alert("모든 항목을 입력해주세요.");
+      return;
+    }
+    if (newPinInput !== confirmPinInput) {
+      alert("새 비밀번호가 일치하지 않습니다.");
+      return;
+    }
+    if (newPinInput.length < 4) {
+      alert("비밀번호는 4자리 이상으로 설정해주세요.");
+      return;
+    }
+
+    setIsChangingPin(true);
+    // 1. 현재 비밀번호 확인 (테이블명/컬럼명이 다르면 수정)
+    const { data: member, error: fetchError } = await supabase
+      .from("users")
+      .select("id, pin")
+      .eq("name", user.name)
+      .eq("group_name", user.group)
+      .maybeSingle();
+
+    if (fetchError || !member) {
+      setIsChangingPin(false);
+      alert("회원 정보를 확인하지 못했습니다.");
+      return;
+    }
+
+    if (String(member.pin) !== currentPinInput) {
+      setIsChangingPin(false);
+      alert("현재 비밀번호가 일치하지 않습니다.");
+      return;
+    }
+
+    // 2. 새 비밀번호로 업데이트
+    const { error: updateError } = await supabase
+      .from("users")
+      .update({ pin: newPinInput })
+      .eq("id", member.id);
+
+    setIsChangingPin(false);
+
+    if (updateError) {
+      alert("비밀번호 변경 중 오류가 발생했습니다.");
+      return;
+    }
+
+    alert("비밀번호가 성공적으로 변경되었습니다.");
+    setCurrentPinInput("");
+    setNewPinInput("");
+    setConfirmPinInput("");
+    setShowPasswordModal(false);
   };
 
   const handlePostReflection = async () => {
@@ -600,22 +725,121 @@ const toggleCommentBox = (reflectionId: number) => {
   }
 
   const displayedFeed = filterMyGroup ? feedList.filter((item) => item.group_name === user.group) : feedList;
-
+const verseTextSizeClass =
+    fontSize === "sm"
+      ? "text-xs leading-relaxed"
+      : fontSize === "lg"
+      ? "text-base leading-relaxed"
+      : "text-sm leading-relaxed";
   return (
-    <div className="flex flex-1 flex-col pb-20">
+    <div className="flex flex-1 flex-col pb-28">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/90 px-5 py-3.5 backdrop-blur">
         <div>
-          <span className="text-[11px] font-medium text-slate-400">{todayQT?.qt_date || todayDate}</span>
+          <span className="text-[11px] font-medium text-slate-400">{formatDateWithDay(todayQT?.qt_date || todayDate)}</span>
           <h1 className="text-base font-bold text-slate-900">송정 청년부 매일 QT</h1>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
-            {user.group} · {user.name}
-          </span>
-          <button onClick={handleLogout} title="로그아웃" className="p-1 text-slate-400 hover:text-slate-600">
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
+        <div className="relative flex items-center gap-2">
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+              {user.group} · {user.name}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsSettingsOpen((prev) => !prev)}
+              title="설정"
+              className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+
+            {/* 설정 드롭다운 메뉴 */}
+            {isSettingsOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setIsSettingsOpen(false)}
+                />
+                <div className="absolute right-0 top-10 z-30 w-60 rounded-2xl border border-slate-100 bg-white p-2 shadow-xl">
+                  {/* 1. 성경 본문 글자 크기 */}
+                  <div className="px-3 py-2">
+                    <p className="mb-1.5 text-[11px] font-semibold text-slate-400">성경 본문 글자 크기</p>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+                      {[
+                        { key: "sm", label: "작게" },
+                        { key: "base", label: "보통" },
+                        { key: "lg", label: "크게" },
+                      ].map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => handleFontSizeChange(item.key as "sm" | "base" | "lg")}
+                          className={`rounded-lg py-1 text-xs font-semibold transition ${
+                            fontSize === item.key
+                              ? "bg-white text-slate-900 shadow-2xs"
+                              : "text-slate-500 hover:text-slate-700"
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  {/* 2. 비밀번호 변경 */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      setShowPasswordModal(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <KeyRound className="h-4 w-4 text-slate-400" />
+                    비밀번호 변경
+                  </button>
+
+                  {/* 3. 오늘의 QT 공유 */}
+                  <button
+                    type="button"
+                    onClick={handleShareQT}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Share2 className="h-4 w-4 text-slate-400" />
+                    오늘의 QT 링크 공유
+                  </button>
+
+                  {/* 4. 홈 화면 앱 추가 안내 */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      setShowInstallModal(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Smartphone className="h-4 w-4 text-slate-400" />
+                    홈 화면에 앱 추가 안내
+                  </button>
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  {/* 5. 로그아웃 */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      handleLogout();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    로그아웃
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
       </header>
 
       {activeTab === "qt" && (
@@ -641,7 +865,7 @@ const toggleCommentBox = (reflectionId: number) => {
                       <p
                         key={v.num}
                         onClick={() => setSelectedVerse(label)}
-                        className={`cursor-pointer rounded-lg p-1.5 text-sm leading-relaxed transition ${
+                        className={`cursor-pointer rounded-lg p-1.5 ${verseTextSizeClass} transition ${
                           isSelected ? "bg-amber-100/80 font-medium text-slate-900" : "text-slate-700 hover:bg-slate-100"
                         }`}
                       >
@@ -673,7 +897,7 @@ const toggleCommentBox = (reflectionId: number) => {
                 )}
                 <textarea
                   rows={3}
-                  placeholder="오늘 말씀을 통해 깨달은 점이나 기도 제목을 가볍게 나눠주세요..."
+                  placeholder="오늘 말씀을 통해 깨달은 점이나 기도 제목을 가볍게 나눠주세요."
                   value={myReflection}
                   onChange={(e) => setMyReflection(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-slate-900"
@@ -688,7 +912,11 @@ const toggleCommentBox = (reflectionId: number) => {
               </section>
             </>
           ) : (
-            <p className="py-16 text-center text-sm text-slate-400">등록된 QT 본문이 없습니다.</p>
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-20 text-center">
+              <BookOpen className="mb-3 h-8 w-8 text-slate-300" />
+              <p className="text-sm font-semibold text-slate-700">등록된 QT 말씀이 없습니다.</p>
+              <p className="mt-1 text-xs text-slate-400">관리자가 오늘의 말씀을 등록하면 이곳에 표시됩니다.</p>
+            </div>
           )}
         </main>
       )}
@@ -829,33 +1057,213 @@ const toggleCommentBox = (reflectionId: number) => {
 
       {activeTab === "my" && (
         <main className="flex-1 space-y-5 px-5 py-6">
-          <div className="rounded-2xl bg-slate-900 p-5 text-white">
+          {/* 상단 누적 묵상 카드 */}
+          <div className="rounded-3xl bg-slate-900 p-6 text-white shadow-sm">
             <p className="text-xs text-slate-300">
               {user.group} {user.name}님의 누적 묵상
             </p>
             <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-3xl font-bold">{myHistoryDates.length}일</span>
-              <span className="text-xs text-slate-400">말씀과 동행 중 🔥</span>
+              <span className="text-4xl font-extrabold tracking-tight">{myHistoryDates.length}일</span>
+              <span className="text-xs text-slate-300">말씀과 동행 중 🔥</span>
             </div>
           </div>
 
-          <div>
-            <h3 className="mb-3 text-sm font-bold text-slate-900">묵상 완료한 날짜</h3>
-            {myHistoryDates.length === 0 ? (
-              <p className="text-xs text-slate-400">오늘 첫 묵상을 남기면 출석이 기록됩니다.</p>
-            ) : (
-              <div className="space-y-2">
-                {myHistoryDates.map((d) => (
-                  <div key={d} className="flex items-center justify-between rounded-xl border border-slate-100 px-4 py-3">
-                    <span className="text-sm font-medium text-slate-700">{d}</span>
-                    <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                      <CheckCircle2 className="h-4 w-4" /> 완료
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+          {/* 묵상 완료한 날짜 헤더 + 캘린더/리스트 전환 버튼 */}
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900">묵상 완료한 날짜</h2>
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setHistoryViewMode("calendar")}
+                title="캘린더형 보기"
+                className={`flex items-center justify-center rounded-lg p-1.5 transition ${
+                  historyViewMode === "calendar"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-400 hover:text-slate-600"
+                }`}
+              >
+                <Calendar className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryViewMode("list")}
+                title="리스트형 보기"
+                className={`flex items-center justify-center rounded-lg p-1.5 transition ${
+                  historyViewMode === "list"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-400 hover:text-slate-600"
+                }`}
+              >
+                <List className="h-4 w-4" />
+              </button>
+            </div>
           </div>
+
+          {historyViewMode === "calendar" ? (
+            /* 캘린더형 보기 */
+            (() => {
+              const year = calendarMonth.getFullYear();
+              const month = calendarMonth.getMonth();
+              const firstDayOfWeek = new Date(year, month, 1).getDay();
+              const daysInMonth = new Date(year, month + 1, 0).getDate();
+              const dayLabels = ["주일", "월", "화", "수", "목", "금", "토"];
+
+              const cells: (number | null)[] = [];
+              for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+              for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+              return (
+                <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-2xs">
+                  {/* 월 이동 네비게이션 */}
+                  <div className="mb-4 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setCalendarMonth(new Date(year, month - 1, 1))}
+                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                      title="이전 달"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="text-sm font-bold text-slate-900">
+                      {year}년 {month + 1}월
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarMonth(new Date(year, month + 1, 1))}
+                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                      title="다음 달"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* 요일 헤더 */}
+                  <div className="mb-2 grid grid-cols-7 text-center">
+                    {dayLabels.map((label, idx) => (
+                      <span
+                        key={label}
+                        className={`text-[11px] font-semibold ${
+                          idx === 0 ? "text-rose-500" : idx === 6 ? "text-blue-500" : "text-slate-400"
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* 날짜 그리드 */}
+                  <div className="grid grid-cols-7 gap-y-1.5 text-center">
+                    {cells.map((day, idx) => {
+                      if (!day) return <div key={`empty-${idx}`} className="h-12" />;
+
+                      const dateKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+                      const isCompleted = myHistoryDates.includes(dateKey);
+                      const isSelected = selectedHistoryDate === dateKey;
+                      const isToday = dateKey === todayDate;
+
+                      return (
+                        <button
+                          key={dateKey}
+                          type="button"
+                          disabled={!isCompleted}
+                          onClick={() =>
+                            setSelectedHistoryDate((prev) => (prev === dateKey ? null : dateKey))
+                          }
+                          className={`flex h-12 flex-col items-center justify-center rounded-xl transition ${
+                            isSelected
+                              ? "bg-slate-900 text-white shadow-xs"
+                              : isCompleted
+                              ? "cursor-pointer bg-amber-50/90 ring-1 ring-amber-200/80 hover:bg-amber-100"
+                              : isToday
+                              ? "bg-slate-100"
+                              : "cursor-default"
+                          }`}
+                        >
+                          <span className="h-4 text-xs leading-none">{isCompleted ? "🔥" : ""}</span>
+                          <span
+                            className={`mt-0.5 text-xs ${
+                              isSelected
+                                ? "font-bold text-white"
+                                : isCompleted
+                                ? "font-bold text-slate-900"
+                                : isToday
+                                ? "font-bold text-slate-800"
+                                : "font-medium text-slate-500"
+                            }`}
+                          >
+                            {day}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            /* 리스트형 보기 (날짜 + 요일 표시 + 클릭 시 묵상 보기) */
+            <div className="space-y-2.5">
+              {myHistoryDates.length === 0 ? (
+                <p className="rounded-2xl border border-dashed border-slate-200 bg-white py-12 text-center text-xs text-slate-400">
+                  아직 완료한 묵상 기록이 없습니다.
+                </p>
+              ) : (
+                myHistoryDates.map((d) => {
+                  const isSelected = selectedHistoryDate === d;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setSelectedHistoryDate((prev) => (prev === d ? null : d))}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3.5 text-left transition ${
+                        isSelected
+                          ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                          : "border-slate-100 bg-white text-slate-800 shadow-2xs hover:border-slate-300"
+                      }`}
+                    >
+                      <span className="text-sm font-semibold">{formatDateWithDay(d)}</span>
+                      <span
+                        className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                          isSelected ? "text-amber-300" : "text-emerald-600"
+                        }`}
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        완료
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* 선택한 날짜의 내 묵상 상세 내용 카드 */}
+          {selectedHistoryDate && myHistoryMap[selectedHistoryDate] && (
+            <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-900">
+                  {formatDateWithDay(selectedHistoryDate)} 나의 묵상
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedHistoryDate(null)}
+                  className="text-xs text-slate-400 hover:text-slate-600"
+                >
+                  닫기
+                </button>
+              </div>
+
+              {myHistoryMap[selectedHistoryDate].highlight && (
+                <p className="rounded-xl bg-amber-50/70 px-3 py-2 text-xs italic text-slate-700">
+                  "{myHistoryMap[selectedHistoryDate].highlight}"
+                </p>
+              )}
+
+              <p className="whitespace-pre-line text-sm leading-relaxed text-slate-800">
+                {myHistoryMap[selectedHistoryDate].content}
+              </p>
+            </div>
+          )}
         </main>
       )}
 
@@ -927,7 +1335,7 @@ const toggleCommentBox = (reflectionId: number) => {
         </main>
       )}
 
-      <nav className="fixed bottom-0 left-0 right-0 mx-auto flex max-w-md border-t border-slate-100 bg-white/95 px-6 py-2.5 backdrop-blur">
+      <nav className="fixed bottom-0 left-0 right-0 z-10 mx-auto flex max-w-md border-t border-slate-100 bg-white/95 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] backdrop-blur">
         <button
           onClick={() => setActiveTab("qt")}
           className={`flex flex-1 flex-col items-center gap-1 text-[11px] font-medium ${
@@ -967,6 +1375,109 @@ const toggleCommentBox = (reflectionId: number) => {
           </button>
         )}
       </nav>
+      {/* 비밀번호 변경 모달 */}
+      {showPasswordModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-5 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">비밀번호 변경</h3>
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">현재 비밀번호</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  value={currentPinInput}
+                  onChange={(e) => setCurrentPinInput(e.target.value)}
+                  placeholder="현재 비밀번호 입력"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">새 비밀번호</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  value={newPinInput}
+                  onChange={(e) => setNewPinInput(e.target.value)}
+                  placeholder="새 비밀번호 (4자리 이상)"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">새 비밀번호 확인</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  value={confirmPinInput}
+                  onChange={(e) => setConfirmPinInput(e.target.value)}
+                  placeholder="새 비밀번호 한 번 더 입력"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isChangingPin}
+                className="mt-2 flex w-full items-center justify-center rounded-xl bg-slate-900 py-3 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+              >
+                {isChangingPin ? <Loader2 className="h-4 w-4 animate-spin" /> : "비밀번호 변경하기"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 홈 화면에 앱 추가(PWA) 안내 모달 */}
+      {showInstallModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-5 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">홈 화면에 앱 추가하기</h3>
+              <button
+                type="button"
+                onClick={() => setShowInstallModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs leading-relaxed text-slate-600">
+              <div className="rounded-2xl bg-slate-50 p-3.5">
+                <p className="mb-1 font-bold text-slate-900">🍎 아이폰 (Safari)</p>
+                <p>1. 반드시 <strong>Safari</strong> 브라우저로 접속합니다.</p>
+                <p>2. 화면 하단 가운데 <strong>공유 버튼(□↑)</strong>을 누릅니다.</p>
+                <p>3. 아래로 내려 <strong>[홈 화면에 추가]</strong>를 선택합니다.</p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 p-3.5">
+                <p className="mb-1 font-bold text-slate-900">🤖 갤럭시 / 안드로이드 (Chrome)</p>
+                <p>1. <strong>Chrome</strong> 또는 삼성 인터넷으로 접속합니다.</p>
+                <p>2. 우측 상단(또는 하단) <strong>메뉴(⋮)</strong>를 누릅니다.</p>
+                <p>3. <strong>[홈 화면에 추가]</strong> 또는 <strong>[앱 설치]</strong>를 누릅니다.</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowInstallModal(false)}
+              className="mt-5 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              확인
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

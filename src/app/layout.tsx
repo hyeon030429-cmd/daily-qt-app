@@ -12,6 +12,10 @@ export const metadata: Metadata = {
     statusBarStyle: "default",
     title: "매일 QT",
   },
+  icons: {
+    icon: "/icon-192x192.png",
+    apple: "/icon-192x192.png",
+  },
 };
 
 export const viewport: Viewport = {
