@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   BookOpen,
   Users,
@@ -26,6 +26,8 @@ import {
   Share2,
   Smartphone,
   X,
+  BarChart3,
+  Download,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -79,6 +81,8 @@ export default function DailyQTApp() {
   };
 
   const [todayDate, setTodayDate] = useState<string>(getTodayDate());
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayDate());
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   const [user, setUser] = useState<{ name: string; group: string; isAdmin?: boolean } | null>(null);
   const [isSignUpMode, setIsSignUpMode] = useState(false);
@@ -117,6 +121,104 @@ export default function DailyQTApp() {
   const [confirmPinInput, setConfirmPinInput] = useState("");
   const [isChangingPin, setIsChangingPin] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
+  // 관리자 전용 출석 통계 & 엑셀 다운로드 상태
+  const [showStatsModal, setShowStatsModal] = useState(false);
+  const [statsMonth, setStatsMonth] = useState<string>(getTodayDate().slice(0, 7)); // 예: "2026-12"
+  const [allReflectionsForStats, setAllReflectionsForStats] = useState<
+    { qt_date: string; author_name: string; group_name: string }[]
+  >([]);
+  const [isLoadingStats, setIsLoadingStats] = useState(false);
+
+  // 출석 통계 모달 열기 + 전체 묵상 날짜 조회
+  const handleOpenStatsModal = async () => {
+    setIsSettingsOpen(false);
+    setShowStatsModal(true);
+    setIsLoadingStats(true);
+
+    const { data, error } = await supabase
+      .from("reflections")
+      .select("qt_date, author_name, group_name");
+
+    if (!error && data) {
+      setAllReflectionsForStats(data);
+    } else if (error) {
+      alert("출석 데이터를 불러오지 못했습니다: " + error.message);
+    }
+    setIsLoadingStats(false);
+  };
+
+  // 사람별 월 출석일 & 총 누적 출석일 계산 (같은 날 중복 묵상은 1일로 계산)
+  const attendanceStats = React.useMemo(() => {
+    const userMap = new Map<
+      string,
+      {
+        group_name: string;
+        author_name: string;
+        totalDates: Set<string>;
+        monthDates: Set<string>;
+      }
+    >();
+
+    allReflectionsForStats.forEach((row) => {
+      const key = `${row.group_name}__${row.author_name}`;
+      if (!userMap.has(key)) {
+        userMap.set(key, {
+          group_name: row.group_name,
+          author_name: row.author_name,
+          totalDates: new Set(),
+          monthDates: new Set(),
+        });
+      }
+      const entry = userMap.get(key)!;
+      entry.totalDates.add(row.qt_date);
+      if (statsMonth === "ALL" || row.qt_date.startsWith(statsMonth)) {
+        entry.monthDates.add(row.qt_date);
+      }
+    });
+
+    return Array.from(userMap.values())
+      .map((entry) => ({
+        group_name: entry.group_name,
+        author_name: entry.author_name,
+        monthCount: entry.monthDates.size,
+        totalCount: entry.totalDates.size,
+      }))
+      .sort((a, b) => b.monthCount - a.monthCount || b.totalCount - a.totalCount);
+  }, [allReflectionsForStats, statsMonth]);
+
+  // 한글 깨짐 방지(UTF-8 BOM) CSV 엑셀 다운로드
+  const handleDownloadStatsCSV = () => {
+    if (attendanceStats.length === 0) {
+      alert("다운로드할 출석 데이터가 없습니다.");
+      return;
+    }
+
+    const periodLabel = statsMonth === "ALL" ? "전체기간" : statsMonth;
+    const headers = ["순위", "소속셀", "이름", `${periodLabel}_출석일수`, "총_누적_출석일수"];
+    const rows = attendanceStats.map((item, idx) => [
+      idx + 1,
+      item.group_name,
+      item.author_name,
+      item.monthCount,
+      item.totalCount,
+    ]);
+
+    const csvContent =
+      "\uFEFF" +
+      [headers, ...rows]
+        .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+        .join("\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `송정청년부_QT출석통계_${periodLabel}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
   const [commentsByReflection, setCommentsByReflection] = useState<Record<number, ReflectionComment[]>>({});
   const [commentInputs, setCommentInputs] = useState<Record<number, string>>({});
   const [openCommentsIds, setOpenCommentsIds] = useState<number[]>([]);
@@ -143,14 +245,14 @@ export default function DailyQTApp() {
     if (!user) return;
     fetchQTAndFeed();
     fetchMyHistory();
-  }, [user, todayDate]);
+  }, [user, selectedDate]);
 
   const fetchQTAndFeed = async () => {
     setIsLoadingQT(true);
     const { data: qtData } = await supabase
       .from("daily_qts")
       .select("*")
-      .eq("qt_date", todayDate)
+      .eq("qt_date", selectedDate)
       .maybeSingle();
 
     if (qtData) {
@@ -335,6 +437,19 @@ export default function DailyQTApp() {
     setActiveTab("qt");
   };
 
+  // 날짜 하루씩 이동 (offset: -1이면 어제, +1이면 내일)
+  const handleShiftDate = (offset: number) => {
+    const [y, m, d] = selectedDate.split("-").map(Number);
+    const target = new Date(Date.UTC(y, m - 1, d + offset));
+    const nextDateStr = target.toISOString().split("T")[0];
+
+    // 오늘 이후 날짜로는 이동 불가
+    if (nextDateStr > todayDate) return;
+
+    setSelectedDate(nextDateStr);
+    setSelectedVerse(""); // 날짜 변경 시 구절 선택 초기화
+  };
+
 // 저장된 글자 크기 불러오기
   useEffect(() => {
     const savedSize = localStorage.getItem("qt_font_size");
@@ -517,7 +632,22 @@ const toggleCommentBox = (reflectionId: number) => {
       }));
     }
   };
+const handleDeleteReflection = async (reflectionId: number) => {
+    if (!window.confirm("이 묵상 나눔을 정말 삭제하시겠습니까?")) return;
 
+    const { error } = await supabase
+      .from("reflections")
+      .delete()
+      .eq("id", reflectionId);
+
+    if (error) {
+      alert("묵상 삭제 중 오류가 발생했습니다: " + error.message);
+      return;
+    }
+
+    setFeedList((prev) => prev.filter((item) => item.id !== reflectionId));
+  };
+  
   const handleAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminTitle.trim() || !adminPassage.trim() || !adminVersesRaw.trim()) {
@@ -734,10 +864,9 @@ const verseTextSizeClass =
   return (
     <div className="flex flex-1 flex-col pb-28">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/90 px-5 py-3.5 backdrop-blur">
-        <div>
-          <span className="text-[11px] font-medium text-slate-400">{formatDateWithDay(todayQT?.qt_date || todayDate)}</span>
-          <h1 className="text-base font-bold text-slate-900">송정 청년부 매일 QT</h1>
-        </div>
+        <div>   
+            <h1 className="text-base font-bold text-slate-900">송정 청년부 매일 QT</h1>
+          </div>
         <div className="relative flex items-center gap-2">
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
               {user.group} · {user.name}
@@ -823,7 +952,20 @@ const verseTextSizeClass =
                   </button>
 
                   <div className="my-1 border-t border-slate-100" />
-
+                  {/* 관리자 전용: 묵상 출석 통계 · 엑셀 다운로드 */}
+                  {user.isAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleOpenStatsModal}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                      >
+                        <BarChart3 className="h-4 w-4 text-amber-600" />
+                        묵상 출석 통계 · 엑셀
+                      </button>
+                      <div className="my-1 border-t border-slate-100" />
+                    </>
+                  )}
                   {/* 5. 로그아웃 */}
                   <button
                     type="button"
@@ -841,6 +983,61 @@ const verseTextSizeClass =
             )}
           </div>
       </header>
+      {/* 날짜 이동 컨트롤 바 ('오늘의 QT', '묵상 나눔' 탭에서만 표시) */}
+      {(activeTab === "qt" || activeTab === "feed") && (
+        <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2">
+          <button
+            type="button"
+            onClick={() => handleShiftDate(-1)}
+            className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-white hover:text-slate-900 active:scale-95"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            이전 날
+          </button>
+
+          <div className="relative flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  dateInputRef.current?.showPicker();
+                } catch {
+                  dateInputRef.current?.click();
+                }
+              }}
+              title="날짜 선택"
+              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-bold text-slate-800 transition hover:bg-white active:scale-95"
+            >
+              <span>{formatDateWithDay(selectedDate)}</span>
+              <Calendar className="h-3.5 w-3.5 text-slate-400" />
+            </button>
+
+            <input
+              ref={dateInputRef}
+              type="date"
+              value={selectedDate}
+              max={todayDate}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setSelectedDate(e.target.value);
+                  setSelectedVerse("");
+                }
+              }}
+              className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleShiftDate(1)}
+            disabled={selectedDate >= todayDate}
+            className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-white hover:text-slate-900 active:scale-95 disabled:opacity-25 disabled:hover:bg-transparent"
+          >
+            다음 날
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {activeTab === "qt" && (
         <main className="flex-1 space-y-6 px-5 py-6">
@@ -953,7 +1150,19 @@ const verseTextSizeClass =
                         </span>
                         <span className="text-sm font-bold text-slate-900">{item.author_name}</span>
                       </div>
-                      <span className="text-[11px] text-slate-400">{formatTime(item.created_at)}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-slate-400">{formatTime(item.created_at)}</span>
+                        {((item.author_name === user.name && item.group_name === user.group) || Boolean(user.isAdmin)) && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteReflection(item.id)}
+                            title="묵상 삭제"
+                            className="rounded-lg p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {item.highlight && (
@@ -1375,6 +1584,19 @@ const verseTextSizeClass =
           </button>
         )}
       </nav>
+      {/* 오른쪽 아래 '오늘' 플로팅 버튼 ('오늘의 QT', '묵상 나눔' 탭 + 과거 날짜일 때만 표시) */}
+      {(activeTab === "qt" || activeTab === "feed") && selectedDate !== todayDate && (
+        <div className="pointer-events-none sticky bottom-20 z-30 flex justify-end px-4">
+          <button
+            type="button"
+            onClick={() => setSelectedDate(todayDate)}
+            className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-amber-500 px-3.5 py-2 text-xs font-bold text-white shadow-lg shadow-amber-500/30 transition hover:bg-amber-600 active:scale-95"
+          >
+            <span>오늘</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {/* 비밀번호 변경 모달 */}
       {showPasswordModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-5 backdrop-blur-xs">
@@ -1454,9 +1676,9 @@ const verseTextSizeClass =
 
             <div className="space-y-4 text-xs leading-relaxed text-slate-600">
               <div className="rounded-2xl bg-slate-50 p-3.5">
-                <p className="mb-1 font-bold text-slate-900">🍎 아이폰 (Safari)</p>
-                <p>1. 반드시 <strong>Safari</strong> 브라우저로 접속합니다.</p>
-                <p>2. 화면 하단 가운데 <strong>공유 버튼(□↑)</strong>을 누릅니다.</p>
+                <p className="mb-1 font-bold text-slate-900">🍎 아이폰 (Safari / Chrome)</p>
+                <p>1. <strong>Safari</strong> 또는 <strong>Chrome</strong>으로 접속합니다. (카카오톡 내 브라우저 불가)</p>
+                <p>2. <strong>공유 버튼(□↑)</strong>을 누릅니다. (Safari는 하단, Chrome은 우측 상단)</p>
                 <p>3. 아래로 내려 <strong>[홈 화면에 추가]</strong>를 선택합니다.</p>
               </div>
 
@@ -1474,6 +1696,102 @@ const verseTextSizeClass =
               className="mt-5 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
             >
               확인
+            </button>
+          </div>
+        </div>
+      )}
+      {/* 관리자 전용: 묵상 출석 통계 & 엑셀 다운로드 모달 */}
+      {showStatsModal && user.isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-xs">
+          <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-3xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">묵상 출석 통계</h3>
+                <p className="text-[11px] text-slate-400">하루 여러 번 작성해도 1일 출석으로 집계됩니다.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStatsModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* 기간 선택 & 엑셀 다운로드 버튼 줄 */}
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="month"
+                  value={statsMonth === "ALL" ? "" : statsMonth}
+                  onChange={(e) => setStatsMonth(e.target.value || "ALL")}
+                  className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setStatsMonth("ALL")}
+                  className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                    statsMonth === "ALL"
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  전체 누적
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleDownloadStatsCSV}
+                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 active:scale-95"
+              >
+                <Download className="h-3.5 w-3.5" />
+                엑셀(CSV)
+              </button>
+            </div>
+
+            {/* 출석 순위 미리보기 표 */}
+            <div className="flex-1 overflow-y-auto rounded-2xl border border-slate-100">
+              {isLoadingStats ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                </div>
+              ) : attendanceStats.length === 0 ? (
+                <p className="py-12 text-center text-xs text-slate-400">집계된 묵상 기록이 없습니다.</p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2.5">순위</th>
+                      <th className="px-3 py-2.5">소속</th>
+                      <th className="px-3 py-2.5">이름</th>
+                      <th className="px-3 py-2.5 text-right">
+                        {statsMonth === "ALL" ? "기간 출석" : `${statsMonth.slice(5)}월 출석`}
+                      </th>
+                      <th className="px-3 py-2.5 text-right">총 누적</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {attendanceStats.map((row, idx) => (
+                      <tr key={`${row.group_name}-${row.author_name}`} className="hover:bg-slate-50/60">
+                        <td className="px-3 py-2.5 font-bold text-slate-500">{idx + 1}</td>
+                        <td className="px-3 py-2.5 text-slate-600">{row.group_name}</td>
+                        <td className="px-3 py-2.5 font-bold text-slate-900">{row.author_name}</td>
+                        <td className="px-3 py-2.5 text-right font-bold text-amber-600">{row.monthCount}일</td>
+                        <td className="px-3 py-2.5 text-right font-semibold text-slate-700">{row.totalCount}일</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowStatsModal(false)}
+              className="mt-4 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              닫기
             </button>
           </div>
         </div>
