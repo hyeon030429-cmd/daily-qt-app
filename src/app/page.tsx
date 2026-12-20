@@ -350,12 +350,12 @@ export default function DailyQTApp() {
             ) {
               localStorage.setItem("qt_user", JSON.stringify(freshUser));
               setUser(freshUser);
-              supabase
+            }
+            supabase
                 .from("push_subscriptions")
                 .update({ group_name: freshUser.group })
                 .eq("user_name", freshUser.name)
                 .then(() => {});
-            }
           }
         });
     }
