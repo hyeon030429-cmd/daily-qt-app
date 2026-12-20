@@ -1949,10 +1949,10 @@ const verseTextSizeClass =
 
             <div className="space-y-3">
               {[
-                { key: "notify_daily_qt", label: "매일 아침 QT 알림", desc: "새 말씀이 올라오면 알려드려요" },
-                { key: "notify_comment", label: "댓글 알림", desc: "내 묵상에 댓글이 달리면 알려드려요" },
-                { key: "notify_my_group", label: "내 셀원 묵상 알림", desc: `${user.group} 지체가 묵상을 올리면 알려드려요` },
-                { key: "notify_all_reflections", label: "전체 묵상 알림", desc: "누구든 새 묵상을 올리면 알려드려요" },
+                { key: "notify_daily_qt", label: "매일 아침 QT 알림🌅", desc: "오전 7시, 새 말씀이 올라오면 알려드려요!" },
+                { key: "notify_comment", label: "댓글 알림💬", desc: "내 묵상에 댓글이 달리면 알려드려요!" },
+                { key: "notify_my_group", label: "내 셀원 묵상 알림👨‍👩‍👧‍👦", desc: `${user.group} 가족이 묵상을 올리면 알려드려요!` },
+                { key: "notify_all_reflections", label: "전체 묵상 알림🙌", desc: "청년부 누구든 새 묵상을 올리면 알려드려요!" },
               ].map((item) => {
                 const checked = notiPrefs[item.key as keyof typeof notiPrefs];
                 return (

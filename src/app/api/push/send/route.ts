@@ -25,7 +25,15 @@ export async function POST(req: Request) {
     );
 
     const body = await req.json();
-    const { type, title, message, targetUserName, targetGroupName, actorName, actorGroup } = body;
+    const {
+      type,
+      title,
+      message,
+      targetUserName,
+      targetGroupName,
+      actorName,
+      actorGroup,
+    } = body;
 
     if (type === "daily_qt") {
       const authHeader = req.headers.get("authorization");
@@ -51,28 +59,47 @@ export async function POST(req: Request) {
     const { data: subs, error } = await query;
     if (error || !subs) return NextResponse.json({ sent: 0 });
 
-    const targets = subs.filter((sub) => {
-      if (sub.user_name === actorName && sub.group_name === actorGroup) return false;
+    // 같은 기기(endpoint) 중복 발송 방지용
+    const seenEndpoints = new Set<string>();
+    const sendTasks: Promise<any>[] = [];
+
+    for (const sub of subs) {
+      if (sub.user_name === actorName && sub.group_name === actorGroup) continue;
+      if (seenEndpoints.has(sub.endpoint)) continue;
+
+      let pushTitle = title;
+      let pushBody = message;
+
       if (type === "new_reflection") {
-        if (sub.notify_all_reflections) return true;
-        if (sub.notify_my_group && sub.group_name === actorGroup) return true;
-        return false;
+        const isSameGroup = sub.group_name === actorGroup;
+
+        if (isSameGroup && sub.notify_my_group) {
+          // 1순위: 셀원 알림 (겹치면 이것 하나만 발송)
+          pushTitle = `우리 셀 새 묵상 ✍️`;
+          pushBody = message || `${actorGroup} ${actorName}님이 묵상을 나누었습니다.`;
+        } else if (sub.notify_all_reflections) {
+          // 2순위: 전체 알림 (셀원 알림 대상이 아닐 때만 발송)
+          pushTitle = title || `새 묵상 글이 올라왔어요 ✍️`;
+          pushBody = message || `청년부 가족이 묵상을 나누었습니다. 소중한 묵상을 함께해보세요!`;
+        } else {
+          continue;
+        }
       }
-      return true;
-    });
 
-    const payload = JSON.stringify({ title, body: message, url: "/" });
+      seenEndpoints.add(sub.endpoint);
+      const payload = JSON.stringify({ title: pushTitle, body: pushBody, url: "/" });
 
-    await Promise.allSettled(
-      targets.map((sub) =>
+      sendTasks.push(
         webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
           payload
         )
-      )
-    );
+      );
+    }
 
-    return NextResponse.json({ sent: targets.length });
+    await Promise.allSettled(sendTasks);
+
+    return NextResponse.json({ sent: sendTasks.length });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
