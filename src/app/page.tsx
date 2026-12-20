@@ -328,7 +328,36 @@ export default function DailyQTApp() {
   useEffect(() => {
     const savedUser = localStorage.getItem("qt_user");
     if (savedUser) {
-      setUser(JSON.parse(savedUser));
+      const parsed = JSON.parse(savedUser);
+      setUser(parsed);
+
+      // 앱 열 때마다 qt_users에서 최신 소속 셀·관리자 여부 자동 동기화
+      supabase
+        .from("qt_users")
+        .select("name, group_name, is_admin")
+        .eq("name", parsed.name)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data) {
+            const freshUser = {
+              name: data.name,
+              group: data.group_name,
+              isAdmin: Boolean(data.is_admin),
+            };
+            if (
+              freshUser.group !== parsed.group ||
+              freshUser.isAdmin !== parsed.isAdmin
+            ) {
+              localStorage.setItem("qt_user", JSON.stringify(freshUser));
+              setUser(freshUser);
+              supabase
+                .from("push_subscriptions")
+                .update({ group_name: freshUser.group })
+                .eq("user_name", freshUser.name)
+                .then(() => {});
+            }
+          }
+        });
     }
     const savedLikes = localStorage.getItem("qt_liked_ids");
     if (savedLikes) {
@@ -599,7 +628,7 @@ export default function DailyQTApp() {
     setIsChangingPin(true);
     // 1. 현재 비밀번호 확인 (테이블명/컬럼명이 다르면 수정)
     const { data: member, error: fetchError } = await supabase
-      .from("users")
+      .from("qt_users")
       .select("id, pin")
       .eq("name", user.name)
       .eq("group_name", user.group)
@@ -619,7 +648,7 @@ export default function DailyQTApp() {
 
     // 2. 새 비밀번호로 업데이트
     const { error: updateError } = await supabase
-      .from("users")
+      .from("qt_users")
       .update({ pin: newPinInput })
       .eq("id", member.id);
 
@@ -730,7 +759,7 @@ const toggleCommentBox = (reflectionId: number) => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             type: "comment",
-            title: "내 묵상에 댓글이 달렸어요 💬",
+            title: "나의 묵상에 댓글이 달렸어요! 💬",
             message: `${user.group} ${user.name}: ${text}`,
             targetUserName: targetReflection.author_name,
             targetGroupName: targetReflection.group_name,
