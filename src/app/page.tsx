@@ -28,6 +28,7 @@ import {
   X,
   BarChart3,
   Download,
+  Bell,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -123,6 +124,100 @@ export default function DailyQTApp() {
   const [showInstallModal, setShowInstallModal] = useState(false);
   // 관리자 전용 출석 통계 & 엑셀 다운로드 상태
   const [showStatsModal, setShowStatsModal] = useState(false);
+  const [showNotiModal, setShowNotiModal] = useState(false);
+  const [notiPrefs, setNotiPrefs] = useState({
+    notify_daily_qt: true,
+    notify_comment: true,
+    notify_my_group: false,
+    notify_all_reflections: false,
+  });
+  const [isSubscribed, setIsSubscribed] = useState(false);
+  const [isSavingNoti, setIsSavingNoti] = useState(false);
+
+  const urlBase64ToUint8Array = (base64String: string) => {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const rawData = window.atob(base64);
+    return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
+  };
+
+  // 알림 모달 열기 (기존 설정 불러오기)
+  const handleOpenNotiModal = async () => {
+    setIsSettingsOpen(false);
+    setShowNotiModal(true);
+    if (!user) return;
+
+    const { data } = await supabase
+      .from("push_subscriptions")
+      .select("*")
+      .eq("user_name", user.name)
+      .eq("group_name", user.group)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (data) {
+      setIsSubscribed(true);
+      setNotiPrefs({
+        notify_daily_qt: Boolean(data.notify_daily_qt),
+        notify_comment: Boolean(data.notify_comment),
+        notify_my_group: Boolean(data.notify_my_group),
+        notify_all_reflections: Boolean(data.notify_all_reflections),
+      });
+    }
+  };
+
+  // 웹 푸시 권한 요청 & DB 저장
+  const handleSaveNotiSettings = async () => {
+    if (!user) return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      alert("이 브라우저는 웹 푸시 알림을 지원하지 않습니다. (아이폰은 Safari에서 '홈 화면에 추가' 후 접속해주세요!)");
+      return;
+    }
+
+    setIsSavingNoti(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        alert("알림 권한이 허용되지 않았습니다. 기기 설정에서 알림을 허용해주세요.");
+        setIsSavingNoti(false);
+        return;
+      }
+
+      const registration = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!),
+        });
+      }
+
+      const subJson = subscription.toJSON();
+      const { error } = await supabase.from("push_subscriptions").upsert(
+        {
+          user_name: user.name,
+          group_name: user.group,
+          endpoint: subJson.endpoint!,
+          p256dh: subJson.keys!.p256dh!,
+          auth: subJson.keys!.auth!,
+          ...notiPrefs,
+        },
+        { onConflict: "endpoint" }
+      );
+
+      if (error) throw error;
+      setIsSubscribed(true);
+      alert("✅ 알림 설정이 저장되었습니다!");
+      setShowNotiModal(false);
+    } catch (err: any) {
+      alert("알림 설정 중 오류가 발생했습니다: " + err.message);
+    } finally {
+      setIsSavingNoti(false);
+    }
+  };
   const [statsMonth, setStatsMonth] = useState<string>(getTodayDate().slice(0, 7)); // 예: "2026-12"
   const [allReflectionsForStats, setAllReflectionsForStats] = useState<
     { qt_date: string; author_name: string; group_name: string }[]
@@ -566,6 +661,17 @@ export default function DailyQTApp() {
       localStorage.setItem("qt_liked_ids", JSON.stringify(updatedLikes));
       setMyReflection("");
       fetchMyHistory();
+      fetch("/api/push/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "new_reflection",
+          title: "새 묵상이 올라왔어요 ✨",
+          message: `${user.group} ${user.name}님이 오늘의 묵상을 나눴습니다.`,
+          actorName: user.name,
+          actorGroup: user.group,
+        }),
+      }).catch(() => {});
       setActiveTab("feed");
     } else {
       alert("저장 중 오류가 발생했습니다: " + error?.message);
@@ -615,6 +721,23 @@ const toggleCommentBox = (reflectionId: number) => {
       setCommentInputs((prev) => ({ ...prev, [reflectionId]: "" }));
       if (!openCommentsIds.includes(reflectionId)) {
         setOpenCommentsIds((prev) => [...prev, reflectionId]);
+        
+      }
+      const targetReflection = feedList.find((r) => r.id === reflectionId);
+      if (targetReflection) {
+        fetch("/api/push/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "comment",
+            title: "내 묵상에 댓글이 달렸어요 💬",
+            message: `${user.group} ${user.name}: ${text}`,
+            targetUserName: targetReflection.author_name,
+            targetGroupName: targetReflection.group_name,
+            actorName: user.name,
+            actorGroup: user.group,
+          }),
+        }).catch(() => {});
       }
     } else {
       alert("댓글 등록 중 오류가 발생했습니다: " + error?.message);
@@ -914,6 +1037,16 @@ const verseTextSizeClass =
                   </div>
 
                   <div className="my-1 border-t border-slate-100" />
+
+                  {/* 알림 설정 */}
+                  <button
+                    type="button"
+                    onClick={handleOpenNotiModal}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Bell className="h-4 w-4 text-slate-400" />
+                    알림 설정
+                  </button>
 
                   {/* 2. 비밀번호 변경 */}
                   <button
@@ -1795,6 +1928,68 @@ const verseTextSizeClass =
               className="mt-4 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
             >
               닫기
+            </button>
+          </div>
+        </div>
+      )}
+      {/* 알림 설정 모달 */}
+      {showNotiModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-5 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">알림 설정</h3>
+              <button
+                type="button"
+                onClick={() => setShowNotiModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {[
+                { key: "notify_daily_qt", label: "매일 아침 QT 알림", desc: "새 말씀이 올라오면 알려드려요" },
+                { key: "notify_comment", label: "댓글 알림", desc: "내 묵상에 댓글이 달리면 알려드려요" },
+                { key: "notify_my_group", label: "내 셀원 묵상 알림", desc: `${user.group} 지체가 묵상을 올리면 알려드려요` },
+                { key: "notify_all_reflections", label: "전체 묵상 알림", desc: "누구든 새 묵상을 올리면 알려드려요" },
+              ].map((item) => {
+                const checked = notiPrefs[item.key as keyof typeof notiPrefs];
+                return (
+                  <label
+                    key={item.key}
+                    className="flex cursor-pointer items-center justify-between rounded-2xl border border-slate-100 bg-slate-50/70 px-3.5 py-3"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">{item.label}</p>
+                      <p className="text-[11px] text-slate-500">{item.desc}</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setNotiPrefs((prev) => ({ ...prev, [item.key]: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-slate-900"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+
+            {!isSubscribed && (
+              <p className="mt-3 text-[11px] leading-relaxed text-amber-700">
+                * 아이폰은 Safari에서 <strong>[홈 화면에 추가]</strong> 후 열린 앱에서만 알림을 받을 수 있습니다.
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSaveNotiSettings}
+              disabled={isSavingNoti}
+              className="mt-4 flex w-full items-center justify-center rounded-xl bg-slate-900 py-3 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+            >
+              {isSavingNoti ? <Loader2 className="h-4 w-4 animate-spin" /> : "알림 설정 저장하기"}
             </button>
           </div>
         </div>
