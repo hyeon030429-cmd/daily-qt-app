@@ -487,7 +487,7 @@ export default function DailyQTApp() {
   // 회원가입 처리 (신규 가입자 전용)
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (inviteCode.trim().toLowerCase() !== "grace2026") {
+    if (inviteCode.trim().toLowerCase() !== "sjyouth2027") {
       setLoginError("교회 초대 코드가 올바르지 않습니다.");
       return;
     }
@@ -696,7 +696,7 @@ export default function DailyQTApp() {
         body: JSON.stringify({
           type: "new_reflection",
           title: "새 묵상이 올라왔어요 ✨",
-          message: `${user.group} ${user.name}님이 오늘의 묵상을 나눴습니다.`,
+          message: `청년부 가족이 묵상을 나누었습니다. 소중한 묵상을 함께해보세요!`,
           actorName: user.name,
           actorGroup: user.group,
         }),
