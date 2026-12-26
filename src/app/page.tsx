@@ -93,6 +93,8 @@ export default function DailyQTApp() {
   const [groupInput, setGroupInput] = useState("1셀");
   const [pinInput, setPinInput] = useState("");
   const [pinConfirmInput, setPinConfirmInput] = useState("");
+  const [birthDateInput, setBirthDateInput] = useState("");
+  const [phoneInput, setPhoneInput] = useState("");
   const [loginError, setLoginError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
@@ -495,6 +497,14 @@ export default function DailyQTApp() {
       setLoginError("이름을 입력해주세요.");
       return;
     }
+    if (!birthDateInput) {
+      setLoginError("생년월일을 선택해주세요.");
+      return;
+    }
+    if (phoneInput.replace(/[^0-9]/g, "").length < 10) {
+      setLoginError("전화번호를 정확히 입력해주세요.");
+      return;
+    }
     if (pinInput.length !== 4) {
       setLoginError("비밀번호는 숫자 4자리로 설정해주세요.");
       return;
@@ -531,6 +541,8 @@ export default function DailyQTApp() {
       name: cleanName,
       group_name: groupInput,
       pin: pinInput,
+      birth_date: birthDateInput,
+      phone: phoneInput.trim(),
     });
 
     if (insertError) {
@@ -950,7 +962,26 @@ const handleDeleteReflection = async (reflectionId: number) => {
                 </select>
               </div>
             </div>
+<div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">생년월일</label>
+              <input
+                type="date"
+                value={birthDateInput}
+                onChange={(e) => setBirthDateInput(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
+              />
+            </div>
 
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">전화번호</label>
+              <input
+                type="tel"
+                placeholder="예) 010-1234-5678"
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value.replace(/[^0-9-]/g, ""))}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
+              />
+            </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">비밀번호 (숫자 4자리)</label>
               <div className="relative">
@@ -1978,10 +2009,10 @@ const verseTextSizeClass =
 
             <div className="space-y-3">
               {[
-                { key: "notify_daily_qt", label: "매일 아침 QT 알림🌅", desc: "오전 7시, 새 말씀이 올라오면 알려드려요!" },
-                { key: "notify_comment", label: "댓글 알림💬", desc: "내 묵상에 댓글이 달리면 알려드려요!" },
-                { key: "notify_my_group", label: "내 셀원 묵상 알림👨‍👩‍👧‍👦", desc: `${user.group} 가족이 묵상을 올리면 알려드려요!` },
-                { key: "notify_all_reflections", label: "전체 묵상 알림🙌", desc: "청년부 누구든 새 묵상을 올리면 알려드려요!" },
+                { key: "notify_daily_qt", label: "매일 아침 QT 알림 🌅", desc: "오전 7시, 새 말씀이 올라오면 알려드려요!" },
+                { key: "notify_comment", label: "댓글 알림 💬", desc: "내 묵상에 댓글이 달리면 알려드려요!" },
+                { key: "notify_my_group", label: "내 셀원 묵상 알림 🙌", desc: `${user.group} 가족이 묵상을 올리면 알려드려요!` },
+                { key: "notify_all_reflections", label: "전체 묵상 알림 💒", desc: "청년부 누구든 새 묵상을 올리면 알려드려요!" },
               ].map((item) => {
                 const checked = notiPrefs[item.key as keyof typeof notiPrefs];
                 return (
