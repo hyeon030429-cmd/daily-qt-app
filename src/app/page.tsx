@@ -29,6 +29,7 @@ import {
   BarChart3,
   Download,
   Bell,
+  UserCog,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -66,6 +67,18 @@ interface ReflectionComment {
   created_at: string;
 }
 
+const GROUP_OPTIONS = [
+  "김지우셀",
+  "김한나셀",
+  "이영은셀",
+  "김병욱셀",
+  "윤지희셀",
+  "박한나셀",
+  "서지원셀",
+  "목회자",
+  "간사",
+];
+
 export default function DailyQTApp() {
   const getTodayDate = () => {
     const now = new Date();
@@ -90,7 +103,7 @@ export default function DailyQTApp() {
 
   const [inviteCode, setInviteCode] = useState("");
   const [nameInput, setNameInput] = useState("");
-  const [groupInput, setGroupInput] = useState("1셀");
+  const [groupInput, setGroupInput] = useState(GROUP_OPTIONS[0]);
   const [pinInput, setPinInput] = useState("");
   const [pinConfirmInput, setPinConfirmInput] = useState("");
   const [birthDateInput, setBirthDateInput] = useState("");
@@ -127,6 +140,146 @@ export default function DailyQTApp() {
   // 관리자 전용 출석 통계 & 엑셀 다운로드 상태
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showNotiModal, setShowNotiModal] = useState(false);
+  // 관리자 전용: 인원 및 알림 관리 모달 상태
+  const [showMembersModal, setShowMembersModal] = useState(false);
+  const [membersList, setMembersList] = useState<any[]>([]);
+  const [memberSubsMap, setMemberSubsMap] = useState<Record<string, any>>({});
+  const [editingMemberId, setEditingMemberId] = useState<number | null>(null);
+  const [memberForm, setMemberForm] = useState({
+    name: "",
+    group_name: "1셀",
+    phone: "",
+    birth_date: "",
+    is_admin: false,
+    notify_daily_qt: true,
+    notify_comment: true,
+    notify_my_group: false,
+    notify_all_reflections: false,
+  });
+  const [isLoadingMembers, setIsLoadingMembers] = useState(false);
+  const [isSavingMember, setIsSavingMember] = useState(false);
+  const [memberSearch, setMemberSearch] = useState("");
+
+  // 인원 목록 + 알림 구독 정보 불러오기
+  const handleOpenMembersModal = async () => {
+    setIsSettingsOpen(false);
+    setShowMembersModal(true);
+    setEditingMemberId(null);
+    setIsLoadingMembers(true);
+
+    const [{ data: usersData, error: usersErr }, { data: subsData }] = await Promise.all([
+      supabase.from("qt_users").select("*").order("group_name").order("name"),
+      supabase.from("push_subscriptions").select("*").order("created_at", { ascending: false }),
+    ]);
+
+    if (usersErr) {
+      alert("회원 목록을 불러오지 못했습니다: " + usersErr.message);
+    } else {
+      setMembersList(usersData || []);
+    }
+
+    const subMap: Record<string, any> = {};
+    (subsData || []).forEach((s) => {
+      // 같은 이름의 최신 구독 행 1개만 매핑
+      if (!subMap[s.user_name]) subMap[s.user_name] = s;
+    });
+    setMemberSubsMap(subMap);
+    setIsLoadingMembers(false);
+  };
+
+  // 특정 회원 편집 시작
+  const startEditMember = (m: any) => {
+    const sub = memberSubsMap[m.name];
+    setEditingMemberId(m.id);
+    setMemberForm({
+      name: m.name || "",
+      group_name: m.group_name || "1셀",
+      phone: m.phone || "",
+      birth_date: m.birth_date || "",
+      is_admin: Boolean(m.is_admin),
+      notify_daily_qt: sub ? Boolean(sub.notify_daily_qt) : true,
+      notify_comment: sub ? Boolean(sub.notify_comment) : true,
+      notify_my_group: sub ? Boolean(sub.notify_my_group) : false,
+      notify_all_reflections: sub ? Boolean(sub.notify_all_reflections) : false,
+    });
+  };
+
+  // 수정 내용 저장 (qt_users + push_subscriptions 동시 업데이트)
+  const handleSaveMember = async (originalMember: any) => {
+    const newName = memberForm.name.trim();
+    if (!newName) {
+      alert("이름을 입력해주세요.");
+      return;
+    }
+
+    setIsSavingMember(true);
+    try {
+      // 1) qt_users 업데이트
+      const { error: userErr } = await supabase
+        .from("qt_users")
+        .update({
+          name: newName,
+          group_name: memberForm.group_name,
+          phone: memberForm.phone.trim() || null,
+          birth_date: memberForm.birth_date || null,
+          is_admin: memberForm.is_admin,
+        })
+        .eq("id", originalMember.id);
+
+      if (userErr) throw userErr;
+
+      // 2) push_subscriptions가 있으면 이름·셀·알림 설정도 같이 동기화
+      const existingSub = memberSubsMap[originalMember.name];
+      if (existingSub) {
+        const { error: subErr } = await supabase
+          .from("push_subscriptions")
+          .update({
+            user_name: newName,
+            group_name: memberForm.group_name,
+            notify_daily_qt: memberForm.notify_daily_qt,
+            notify_comment: memberForm.notify_comment,
+            notify_my_group: memberForm.notify_my_group,
+            notify_all_reflections: memberForm.notify_all_reflections,
+          })
+          .eq("user_name", originalMember.name);
+
+        if (subErr) throw subErr;
+      }
+
+      // 3) 만약 방금 수정한 사람이 현재 로그인한 본인이라면 화면 배지도 즉시 반영
+      if (user && user.name === originalMember.name) {
+        const updatedMe = {
+          name: newName,
+          group: memberForm.group_name,
+          isAdmin: memberForm.is_admin,
+        };
+        localStorage.setItem("qt_user", JSON.stringify(updatedMe));
+        setUser(updatedMe);
+      }
+
+      alert("✅ 저장되었습니다!");
+      setEditingMemberId(null);
+      await handleOpenMembersModal();
+    } catch (err: any) {
+      alert("저장 중 오류가 발생했습니다: " + err.message);
+    } finally {
+      setIsSavingMember(false);
+    }
+  };
+
+  // 회원 삭제
+  const handleDeleteMember = async (m: any) => {
+    if (!window.confirm(`${m.group_name} ${m.name}님을 정말 삭제하시겠습니까?\n(알림 구독 정보도 함께 삭제됩니다.)`)) {
+      return;
+    }
+    const { error } = await supabase.from("qt_users").delete().eq("id", m.id);
+    if (error) {
+      alert("삭제 실패: " + error.message);
+      return;
+    }
+    await supabase.from("push_subscriptions").delete().eq("user_name", m.name);
+    await handleOpenMembersModal();
+  };
   const [notiPrefs, setNotiPrefs] = useState({
     notify_daily_qt: true,
     notify_comment: true,
@@ -954,10 +1107,10 @@ const handleDeleteReflection = async (reflectionId: number) => {
                   onChange={(e) => setGroupInput(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2.5 text-sm outline-none focus:border-slate-900"
                 >
-                  {["1셀", "2셀", "3셀", "4셀", "5셀", "목회자", "간사"].map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
+                  {GROUP_OPTIONS.map((g) => (
+                  <option key={g} value={g}>
+                  {g}
+                 </option>
                   ))}
                 </select>
               </div>
@@ -1155,6 +1308,14 @@ const verseTextSizeClass =
                       >
                         <BarChart3 className="h-4 w-4 text-amber-600" />
                         묵상 출석 통계 · 엑셀
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenMembersModal}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                      >
+                        <UserCog className="h-4 w-4 text-amber-600" />
+                        인원 · 알림 관리
                       </button>
                       <div className="my-1 border-t border-slate-100" />
                     </>
@@ -1986,6 +2147,264 @@ const verseTextSizeClass =
               type="button"
               onClick={() => setShowStatsModal(false)}
               className="mt-4 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              닫기
+            </button>
+          </div>
+        </div>
+      )}
+      {/* 관리자 전용: 인원 및 알림 관리 모달 */}
+      {showMembersModal && user.isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-xs">
+          <div className="flex max-h-[88vh] w-full max-w-md flex-col rounded-3xl bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">인원 · 알림 관리</h3>
+                <p className="text-[11px] text-slate-400">
+                  총 {membersList.length}명 · 이름·셀 변경 시 알림 구독 정보도 함께 반영됩니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMembersModal(false);
+                  setEditingMemberId(null);
+                }}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* 검색창 */}
+            <input
+              type="text"
+              placeholder="이름 또는 셀로 검색 (예: 김강현, 1셀)"
+              value={memberSearch}
+              onChange={(e) => setMemberSearch(e.target.value)}
+              className="mb-3 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-slate-900"
+            />
+
+            {/* 인원 목록 */}
+            <div className="flex-1 space-y-2 overflow-y-auto pr-0.5">
+              {isLoadingMembers ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                </div>
+              ) : (
+                membersList
+                  .filter(
+                    (m) =>
+                      !memberSearch.trim() ||
+                      m.name?.includes(memberSearch.trim()) ||
+                      m.group_name?.includes(memberSearch.trim())
+                  )
+                  .map((m) => {
+                    const sub = memberSubsMap[m.name];
+                    const isEditing = editingMemberId === m.id;
+
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-2xl border border-slate-100 bg-slate-50/70 p-3"
+                      >
+                        {!isEditing ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200">
+                                  {m.group_name}
+                                </span>
+                                <span className="text-sm font-bold text-slate-900">{m.name}</span>
+                                {m.is_admin && (
+                                  <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
+                                    관리자
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 truncate text-[11px] text-slate-500">
+                                {m.phone || "전화번호 없음"} · {m.birth_date || "생일 없음"}
+                              </p>
+                              <p className="mt-0.5 text-[10px] text-slate-400">
+                                {sub
+                                  ? `알림 구독 중 (QT:${sub.notify_daily_qt ? "O" : "X"} / 댓글:${sub.notify_comment ? "O" : "X"} / 셀:${sub.notify_my_group ? "O" : "X"} / 전체:${sub.notify_all_reflections ? "O" : "X"})`
+                                  : "알림 미구독"}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => startEditMember(m)}
+                              className="shrink-0 rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                            >
+                              수정
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            <div className="grid grid-cols-3 gap-2">
+                              <div className="col-span-2">
+                                <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
+                                  이름
+                                </label>
+                                <input
+                                  type="text"
+                                  value={memberForm.name}
+                                  onChange={(e) =>
+                                    setMemberForm((prev) => ({ ...prev, name: e.target.value }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
+                                  소속 셀
+                                </label>
+                                <select
+                                  value={memberForm.group_name}
+                                  onChange={(e) =>
+                                    setMemberForm((prev) => ({
+                                      ...prev,
+                                      group_name: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                                >
+                                  {GROUP_OPTIONS.map((g) => (
+                                  <option key={g} value={g}>
+                                 {g}
+                                  </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
+                                  전화번호
+                                </label>
+                                <input
+                                  type="tel"
+                                  value={memberForm.phone}
+                                  onChange={(e) =>
+                                    setMemberForm((prev) => ({ ...prev, phone: e.target.value }))
+                                  }
+                                  placeholder="010-0000-0000"
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
+                                  생년월일
+                                </label>
+                                <input
+                                  type="date"
+                                  value={memberForm.birth_date}
+                                  onChange={(e) =>
+                                    setMemberForm((prev) => ({
+                                      ...prev,
+                                      birth_date: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                                />
+                              </div>
+                            </div>
+
+                            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={memberForm.is_admin}
+                                onChange={(e) =>
+                                  setMemberForm((prev) => ({
+                                    ...prev,
+                                    is_admin: e.target.checked,
+                                  }))
+                                }
+                                className="h-3.5 w-3.5 accent-amber-600"
+                              />
+                              관리자 권한 부여
+                            </label>
+
+                            {/* 알림 설정 (구독 정보가 있을 때만 수정 가능) */}
+                            {sub ? (
+                              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-white p-2.5 ring-1 ring-slate-200">
+                                {[
+                                  { key: "notify_daily_qt", label: "매일 QT 알림" },
+                                  { key: "notify_comment", label: "댓글 알림" },
+                                  { key: "notify_my_group", label: "내 셀원 알림" },
+                                  { key: "notify_all_reflections", label: "전체 묵상 알림" },
+                                ].map((item) => (
+                                  <label
+                                    key={item.key}
+                                    className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={
+                                        memberForm[
+                                          item.key as keyof typeof memberForm
+                                        ] as boolean
+                                      }
+                                      onChange={(e) =>
+                                        setMemberForm((prev) => ({
+                                          ...prev,
+                                          [item.key]: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-3.5 w-3.5 accent-slate-900"
+                                    />
+                                    {item.label}
+                                  </label>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="rounded-lg bg-white px-2.5 py-1.5 text-[10px] text-slate-400 ring-1 ring-slate-200">
+                                아직 기기에서 알림을 켜지 않은 회원입니다.
+                              </p>
+                            )}
+
+                            <div className="flex items-center justify-between pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMember(m)}
+                                className="rounded-lg px-2 py-1.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                              >
+                                회원 삭제
+                              </button>
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingMemberId(null)}
+                                  className="rounded-lg bg-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-300"
+                                >
+                                  취소
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingMember}
+                                  onClick={() => handleSaveMember(m)}
+                                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                                >
+                                  {isSavingMember ? "저장 중..." : "저장"}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowMembersModal(false);
+                setEditingMemberId(null);
+              }}
+              className="mt-3 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
             >
               닫기
             </button>
