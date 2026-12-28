@@ -148,7 +148,7 @@ export default function DailyQTApp() {
   const [editingMemberId, setEditingMemberId] = useState<number | null>(null);
   const [memberForm, setMemberForm] = useState({
     name: "",
-    group_name: "1셀",
+    group_name: GROUP_OPTIONS[0],
     phone: "",
     birth_date: "",
     is_admin: false,
@@ -194,7 +194,7 @@ export default function DailyQTApp() {
     setEditingMemberId(m.id);
     setMemberForm({
       name: m.name || "",
-      group_name: m.group_name || "1셀",
+      group_name: m.group_name || GROUP_OPTIONS[0],
       phone: m.phone || "",
       birth_date: m.birth_date || "",
       is_admin: Boolean(m.is_admin),
@@ -261,6 +261,7 @@ export default function DailyQTApp() {
       alert("✅ 저장되었습니다!");
       setEditingMemberId(null);
       await handleOpenMembersModal();
+      await fetchQTAndFeed();
     } catch (err: any) {
       alert("저장 중 오류가 발생했습니다: " + err.message);
     } finally {
@@ -536,15 +537,17 @@ export default function DailyQTApp() {
       .maybeSingle();
     // 오늘 생일인 회원 이름 목록 조회 (월-일 기준)
     const todayMMDD = todayDate.slice(5); // 예: "12-28"
-    const { data: allBirthUsers } = await supabase
+    const { data: allBirthUsers, error: birthErr } = await supabase
       .from("qt_users")
       .select("name, birth_date")
       .not("birth_date", "is", null);
 
+    console.log("생일 체크:", { todayMMDD, allBirthUsers, birthErr });
+
     if (allBirthUsers) {
       const bdays = allBirthUsers
-        .filter((u) => u.birth_date && u.birth_date.slice(5) === todayMMDD)
-        .map((u) => u.name);
+        .filter((u) => u.birth_date && String(u.birth_date).trim().slice(5) === todayMMDD)
+        .map((u) => u.name.trim());
       setBirthdayNames(bdays);
     }
     if (qtData) {
@@ -1513,7 +1516,7 @@ const verseTextSizeClass =
                           {item.group_name}
                         </span>
                         <span className="text-sm font-bold text-slate-900">{item.author_name}</span>
-                        {birthdayNames.includes(item.author_name) && (
+                        {birthdayNames.includes(item.author_name.trim()) && (
                         <span className="rounded-full bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-600 ring-1 ring-pink-200">
                         ←🙋오늘 생일🎂
                        </span>
@@ -1581,7 +1584,7 @@ const verseTextSizeClass =
                                   <span className="font-semibold text-slate-800">
                                     {c.group_name} · {c.author_name}
                                   </span>
-                                  {birthdayNames.includes(c.author_name) && (
+                                  {birthdayNames.includes(c.author_name.trim()) && (
   <span className="rounded-full bg-pink-50 px-1.5 py-0.5 text-[10px] font-bold text-pink-600 ring-1 ring-pink-200">
                         ←🙋오늘 생일🎂
   </span>
@@ -2202,7 +2205,7 @@ const verseTextSizeClass =
             {/* 검색창 */}
             <input
               type="text"
-              placeholder="이름 또는 셀로 검색 (예: 김강현, 1셀)"
+              placeholder="이름 또는 셀로 검색 (예: 홍길동 or 000셀)"
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
               className="mb-3 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-slate-900"
