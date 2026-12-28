@@ -119,6 +119,7 @@ export default function DailyQTApp() {
   const [isPosting, setIsPosting] = useState(false);
 
   const [feedList, setFeedList] = useState<Reflection[]>([]);
+  const [birthdayNames, setBirthdayNames] = useState<string[]>([]);
   const [likedIds, setLikedIds] = useState<number[]>([]);
   const [filterMyGroup, setFilterMyGroup] = useState(false);
   const [historyViewMode, setHistoryViewMode] = useState<"calendar" | "list">("calendar");
@@ -533,7 +534,19 @@ export default function DailyQTApp() {
       .select("*")
       .eq("qt_date", selectedDate)
       .maybeSingle();
+    // 오늘 생일인 회원 이름 목록 조회 (월-일 기준)
+    const todayMMDD = todayDate.slice(5); // 예: "12-28"
+    const { data: allBirthUsers } = await supabase
+      .from("qt_users")
+      .select("name, birth_date")
+      .not("birth_date", "is", null);
 
+    if (allBirthUsers) {
+      const bdays = allBirthUsers
+        .filter((u) => u.birth_date && u.birth_date.slice(5) === todayMMDD)
+        .map((u) => u.name);
+      setBirthdayNames(bdays);
+    }
     if (qtData) {
       setTodayQT(qtData);
       if (qtData.verses && qtData.verses.length > 0) {
@@ -1463,7 +1476,7 @@ const verseTextSizeClass =
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-20 text-center">
               <BookOpen className="mb-3 h-8 w-8 text-slate-300" />
               <p className="text-sm font-semibold text-slate-700">등록된 QT 말씀이 없습니다.</p>
-              <p className="mt-1 text-xs text-slate-400">관리자가 오늘의 말씀을 등록하면 이곳에 표시됩니다.</p>
+              <p className="mt-1 text-xs text-slate-400">목회자가 오늘의 말씀을 등록하면 이곳에 표시됩니다.</p>
             </div>
           )}
         </main>
@@ -1500,6 +1513,11 @@ const verseTextSizeClass =
                           {item.group_name}
                         </span>
                         <span className="text-sm font-bold text-slate-900">{item.author_name}</span>
+                        {birthdayNames.includes(item.author_name) && (
+                        <span className="rounded-full bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-600 ring-1 ring-pink-200">
+                        ←🙋오늘 생일🎂
+                       </span>
+                       )}
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] text-slate-400">{formatTime(item.created_at)}</span>
@@ -1563,6 +1581,11 @@ const verseTextSizeClass =
                                   <span className="font-semibold text-slate-800">
                                     {c.group_name} · {c.author_name}
                                   </span>
+                                  {birthdayNames.includes(c.author_name) && (
+  <span className="rounded-full bg-pink-50 px-1.5 py-0.5 text-[10px] font-bold text-pink-600 ring-1 ring-pink-200">
+                        ←🙋오늘 생일🎂
+  </span>
+)}
                                   <span className="text-[10px] text-slate-400">{formatTime(c.created_at)}</span>
                                 </div>
                                 <p className="leading-relaxed text-slate-700">{c.content}</p>
