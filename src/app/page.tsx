@@ -91,6 +91,13 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
 const getRoleLabel = (role?: string) =>
   ROLE_OPTIONS.find((r) => r.value === role)?.label || "셀원";
 
+const getRoleBadgeClass = (role?: string) => {
+  if (role === "pastor") return "bg-red-100 text-red-700";
+  if (role === "executive") return "bg-blue-100 text-blue-700";
+  if (role === "leader") return "bg-green-100 text-green-700";
+  return "bg-slate-100 text-slate-600";
+};
+
 export default function DailyQTApp() {
   const getTodayDate = () => {
     const now = new Date();
@@ -186,17 +193,24 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [isSavingMember, setIsSavingMember] = useState(false);
   const [memberSearch, setMemberSearch] = useState("");
+  const [membersModalTab, setMembersModalTab] = useState<"members" | "stats">("members");
 
   // 인원 목록 + 알림 구독 정보 불러오기
-  const handleOpenMembersModal = async () => {
+  const handleOpenMembersModal = async (initialTab: "members" | "stats" = "members") => {
     setIsSettingsOpen(false);
+    setMembersModalTab(initialTab);
     setShowMembersModal(true);
     setEditingMemberId(null);
     setIsLoadingMembers(true);
 
-    const [{ data: usersData, error: usersErr }, { data: subsData }] = await Promise.all([
+    const [
+      { data: usersData, error: usersErr },
+      { data: subsData },
+      { data: reflectionsData },
+    ] = await Promise.all([
       supabase.from("qt_users").select("*").order("group_name").order("name"),
       supabase.from("push_subscriptions").select("*").order("created_at", { ascending: false }),
+      supabase.from("reflections").select("qt_date, author_name, group_name"),
     ]);
 
     if (usersErr) {
@@ -205,9 +219,12 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
       setMembersList(usersData || []);
     }
 
+    if (reflectionsData) {
+      setAllReflectionsForStats(reflectionsData);
+    }
+
     const subMap: Record<string, any> = {};
     (subsData || []).forEach((s) => {
-      // 같은 이름의 최신 구독 행 1개만 매핑
       if (!subMap[s.user_name]) subMap[s.user_name] = s;
     });
     setMemberSubsMap(subMap);
@@ -466,7 +483,7 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
         totalCount: entry.totalDates.size,
       }))
       .sort((a, b) => b.monthCount - a.monthCount || b.totalCount - a.totalCount);
-  }, [allReflectionsForStats, statsMonth]);
+  }, [allReflectionsForStats, statsMonth, isLeader, user]);
 
   // 한글 깨짐 방지(UTF-8 BOM) CSV 엑셀 다운로드
   const handleDownloadStatsCSV = () => {
@@ -1360,22 +1377,35 @@ const verseTextSizeClass =
                   {/* 관리자 전용: 묵상 출석 통계 · 엑셀 다운로드 */}
                   {canAccessAdminMenu && (
                     <>
-                      <button
-                        type="button"
-                        onClick={handleOpenStatsModal}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                      >
-                        <BarChart3 className="h-4 w-4 text-amber-600" />
-                        묵상 출석 통계 · 엑셀
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleOpenMembersModal}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                      >
-                        <UserCog className="h-4 w-4 text-amber-600" />
-                        인원 · 알림 관리
-                      </button>
+                      {isLeader ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenMembersModal("members")}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                        >
+                          <UserCog className="h-4 w-4 text-amber-600" />
+                          내 셀 관리 (인원 · 출석)
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMembersModal("stats")}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                          >
+                            <BarChart3 className="h-4 w-4 text-amber-600" />
+                            묵상 출석 통계 · 엑셀
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMembersModal("members")}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                          >
+                            <UserCog className="h-4 w-4 text-amber-600" />
+                            인원 · 알림 관리
+                          </button>
+                        </>
+                      )}
                       <div className="my-1 border-t border-slate-100" />
                     </>
                   )}
@@ -2228,9 +2258,13 @@ const verseTextSizeClass =
           <div className="flex max-h-[88vh] w-full max-w-md flex-col rounded-3xl bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-slate-900">인원 · 알림 관리</h3>
+                <h3 className="text-base font-bold text-slate-900">
+                  {isLeader ? `${user.group} 관리` : "인원 · 알림 · 출석 관리"}
+                </h3>
                 <p className="text-[11px] text-slate-400">
-                  총 {membersList.length}명 · 이름·셀 변경 시 알림 구독 정보도 함께 반영됩니다.
+                  {isLeader
+                    ? `${user.group} 셀원의 정보와 묵상 출석을 한곳에서 관리합니다.`
+                    : `총 ${membersList.length}명 · 이름·셀 변경 시 알림 구독 정보도 함께 반영됩니다.`}
                 </p>
               </div>
               <button
@@ -2245,10 +2279,38 @@ const verseTextSizeClass =
               </button>
             </div>
 
-            {/* 검색창 */}
-            <input
-              type="text"
-              placeholder="이름 또는 셀로 검색 (예: 홍길동 or 000셀)"
+            {/* 탭 전환: 인원·알림 / 출석 통계 */}
+            <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setMembersModalTab("members")}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  membersModalTab === "members"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                인원 · 알림
+              </button>
+              <button
+                type="button"
+                onClick={() => setMembersModalTab("stats")}
+                className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                  membersModalTab === "stats"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                출석 통계
+              </button>
+            </div>
+
+            {membersModalTab === "members" ? (
+              <>
+                {/* 검색창 */}
+                <input
+                  type="text"
+                  placeholder="이름 또는 셀로 검색 (예: 홍길동 or 000셀)"
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
               className="mb-3 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-slate-900"
@@ -2288,7 +2350,9 @@ const verseTextSizeClass =
                                 </span>
                                 <span className="text-sm font-bold text-slate-900">{m.name}</span>
                                 {m.role && m.role !== "member" && (
-                                  <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
+                                  <span
+                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${getRoleBadgeClass(m.role)}`}
+                                  >
                                     {getRoleLabel(m.role)}
                                   </span>
                                 )}
@@ -2481,6 +2545,69 @@ const verseTextSizeClass =
                   })
               )}
             </div>
+              </>
+            ) : (
+              <>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="month"
+                      value={statsMonth === "ALL" ? "" : statsMonth}
+                      onChange={(e) => setStatsMonth(e.target.value || "ALL")}
+                      className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setStatsMonth("ALL")}
+                      className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                        statsMonth === "ALL"
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      }`}
+                    >
+                      전체 누적
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadStatsCSV}
+                    className="flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    엑셀
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto rounded-2xl border border-slate-100">
+                  {attendanceStats.length === 0 ? (
+                    <p className="py-12 text-center text-xs text-slate-400">집계된 묵상 기록이 없습니다.</p>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2.5">순위</th>
+                          <th className="px-3 py-2.5">이름</th>
+                          <th className="px-3 py-2.5 text-right">
+                            {statsMonth === "ALL" ? "기간 출석" : `${statsMonth.slice(5)}월`}
+                          </th>
+                          <th className="px-3 py-2.5 text-right">총 누적</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {attendanceStats.map((row, idx) => (
+                          <tr key={`${row.group_name}-${row.author_name}`}>
+                            <td className="px-3 py-2.5 font-bold text-slate-500">{idx + 1}</td>
+                            <td className="px-3 py-2.5 font-bold text-slate-900">{row.author_name}</td>
+                            <td className="px-3 py-2.5 text-right font-bold text-amber-600">{row.monthCount}일</td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-slate-700">{row.totalCount}일</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </>
+            )}
 
             <button
               type="button"
