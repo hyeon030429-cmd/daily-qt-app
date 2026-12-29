@@ -79,6 +79,18 @@ const GROUP_OPTIONS = [
   "간사",
 ];
 
+type UserRole = "pastor" | "executive" | "leader" | "member";
+
+const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
+  { value: "pastor", label: "목회자" },
+  { value: "executive", label: "임원단" },
+  { value: "leader", label: "셀리더" },
+  { value: "member", label: "셀원" },
+];
+
+const getRoleLabel = (role?: string) =>
+  ROLE_OPTIONS.find((r) => r.value === role)?.label || "셀원";
+
 export default function DailyQTApp() {
   const getTodayDate = () => {
     const now = new Date();
@@ -98,7 +110,20 @@ export default function DailyQTApp() {
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDate());
   const dateInputRef = useRef<HTMLInputElement>(null);
 
-  const [user, setUser] = useState<{ name: string; group: string; isAdmin?: boolean } | null>(null);
+  const [user, setUser] = useState<{
+  name: string;
+  group: string;
+  isAdmin?: boolean;
+  role?: UserRole;
+} | null>(null);
+
+// 등급별 권한 판별
+const userRole: UserRole = user?.role || (user?.isAdmin ? "pastor" : "member");
+const isPastor = userRole === "pastor";
+const isExecutive = userRole === "executive";
+const isLeader = userRole === "leader";
+const canManageAll = isPastor || isExecutive;
+const canAccessAdminMenu = isPastor || isExecutive || isLeader;
   const [isSignUpMode, setIsSignUpMode] = useState(false);
 
   const [inviteCode, setInviteCode] = useState("");
@@ -152,6 +177,7 @@ export default function DailyQTApp() {
     phone: "",
     birth_date: "",
     is_admin: false,
+    role: "member" as UserRole,
     notify_daily_qt: true,
     notify_comment: true,
     notify_my_group: false,
@@ -198,6 +224,7 @@ export default function DailyQTApp() {
       phone: m.phone || "",
       birth_date: m.birth_date || "",
       is_admin: Boolean(m.is_admin),
+      role: (m.role as UserRole) || (m.is_admin ? "pastor" : "member"),
       notify_daily_qt: sub ? Boolean(sub.notify_daily_qt) : true,
       notify_comment: sub ? Boolean(sub.notify_comment) : true,
       notify_my_group: sub ? Boolean(sub.notify_my_group) : false,
@@ -216,14 +243,15 @@ export default function DailyQTApp() {
     setIsSavingMember(true);
     try {
       // 1) qt_users 업데이트
-      const { error: userErr } = await supabase
+      cconst { error: userErr } = await supabase
         .from("qt_users")
         .update({
           name: newName,
           group_name: memberForm.group_name,
           phone: memberForm.phone.trim() || null,
           birth_date: memberForm.birth_date || null,
-          is_admin: memberForm.is_admin,
+          role: memberForm.role,
+          is_admin: memberForm.role === "pastor",
         })
         .eq("id", originalMember.id);
 
@@ -252,7 +280,8 @@ export default function DailyQTApp() {
         const updatedMe = {
           name: newName,
           group: memberForm.group_name,
-          isAdmin: memberForm.is_admin,
+          isAdmin: memberForm.role === "pastor",
+          role: memberForm.role,
         };
         localStorage.setItem("qt_user", JSON.stringify(updatedMe));
         setUser(updatedMe);
@@ -412,6 +441,7 @@ export default function DailyQTApp() {
     >();
 
     allReflectionsForStats.forEach((row) => {
+      if (isLeader && user && row.group_name !== user.group) return;
       const key = `${row.group_name}__${row.author_name}`;
       if (!userMap.has(key)) {
         userMap.set(key, {
@@ -491,7 +521,7 @@ export default function DailyQTApp() {
       // 앱 열 때마다 qt_users에서 최신 소속 셀·관리자 여부 자동 동기화
       supabase
         .from("qt_users")
-        .select("name, group_name, is_admin")
+        .select("name, group_name, is_admin, role")
         .eq("name", parsed.name)
         .maybeSingle()
         .then(({ data }) => {
@@ -500,10 +530,12 @@ export default function DailyQTApp() {
               name: data.name,
               group: data.group_name,
               isAdmin: Boolean(data.is_admin),
+              role: (data.role as UserRole) || (data.is_admin ? "pastor" : "member"),
             };
             if (
               freshUser.group !== parsed.group ||
-              freshUser.isAdmin !== parsed.isAdmin
+              freshUser.isAdmin !== parsed.isAdmin ||
+              freshUser.role !== parsed.role
             ) {
               localStorage.setItem("qt_user", JSON.stringify(freshUser));
               setUser(freshUser);
@@ -649,7 +681,12 @@ export default function DailyQTApp() {
       return;
     }
 
-    const userObj = { name: existingUser.name, group: existingUser.group_name, isAdmin: Boolean(existingUser.is_admin) };
+    const userObj = {
+      name: existingUser.name,
+      group: existingUser.group_name,
+      isAdmin: Boolean(existingUser.is_admin),
+      role: (existingUser.role as UserRole) || (existingUser.is_admin ? "pastor" : "member"),
+    };
     localStorage.setItem("qt_user", JSON.stringify(userObj));
     setUser(userObj);
     setIsLoggingIn(false);
@@ -712,6 +749,7 @@ export default function DailyQTApp() {
       pin: pinInput,
       birth_date: birthDateInput,
       phone: phoneInput.trim(),
+      role: "member",
     });
 
     if (insertError) {
@@ -720,7 +758,12 @@ export default function DailyQTApp() {
       return;
     }
 
-    const userObj = { name: cleanName, group: groupInput, isAdmin: false };
+    const userObj = {
+      name: cleanName,
+      group: groupInput,
+      isAdmin: false,
+      role: "member" as UserRole,
+    };
     localStorage.setItem("qt_user", JSON.stringify(userObj));
     setUser(userObj);
     setIsLoggingIn(false);
@@ -1315,7 +1358,7 @@ const verseTextSizeClass =
 
                   <div className="my-1 border-t border-slate-100" />
                   {/* 관리자 전용: 묵상 출석 통계 · 엑셀 다운로드 */}
-                  {user.isAdmin && (
+                  {canAccessAdminMenu && (
                     <>
                       <button
                         type="button"
@@ -1518,13 +1561,13 @@ const verseTextSizeClass =
                         <span className="text-sm font-bold text-slate-900">{item.author_name}</span>
                         {birthdayNames.includes(item.author_name.trim()) && (
                         <span className="rounded-full bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-600 ring-1 ring-pink-200">
-                        ←🙋오늘 생일🎂
+                        🙋오늘 생일🎂
                        </span>
                        )}
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] text-slate-400">{formatTime(item.created_at)}</span>
-                        {((item.author_name === user.name && item.group_name === user.group) || Boolean(user.isAdmin)) && (
+                        {((item.author_name === user.name && item.group_name === user.group) || canManageAll || (isLeader && item.group_name === user.group)) && (
                           <button
                             type="button"
                             onClick={() => handleDeleteReflection(item.id)}
@@ -1573,7 +1616,7 @@ const verseTextSizeClass =
                       <div className="mt-2 space-y-2 border-t border-slate-100 pt-2.5">
                         {itemComments.map((c) => {
                           const canDelete =
-                            (c.author_name === user.name && c.group_name === user.group) || Boolean(user.isAdmin);
+                            (c.author_name === user.name && c.group_name === user.group) || canManageAll || (isLeader && c.group_name === user.group);
                           return (
                             <div
                               key={c.id}
@@ -1586,7 +1629,7 @@ const verseTextSizeClass =
                                   </span>
                                   {birthdayNames.includes(c.author_name.trim()) && (
   <span className="rounded-full bg-pink-50 px-1.5 py-0.5 text-[10px] font-bold text-pink-600 ring-1 ring-pink-200">
-                        ←🙋오늘 생일🎂
+                        🙋오늘 생일🎂
   </span>
 )}
                                   <span className="text-[10px] text-slate-400">{formatTime(c.created_at)}</span>
@@ -1853,7 +1896,7 @@ const verseTextSizeClass =
         </main>
       )}
 
-      {activeTab === "admin" && user.isAdmin && (
+      {activeTab === "admin" && isPastor && (
         <main className="flex-1 space-y-4 px-5 py-6">
           <h2 className="text-base font-bold text-slate-900"> QT 본문 등록</h2>
           <form onSubmit={handleAdminSubmit} className="space-y-3">
@@ -1955,7 +1998,7 @@ const verseTextSizeClass =
           <User className="h-5 w-5" />
           내 기록
         </button>
-        {user.isAdmin && (
+        {isPastor && (
           <button
             onClick={() => setActiveTab("admin")}
             className={`flex flex-1 flex-col items-center gap-1 text-[11px] font-medium ${
@@ -2084,7 +2127,7 @@ const verseTextSizeClass =
         </div>
       )}
       {/* 관리자 전용: 묵상 출석 통계 & 엑셀 다운로드 모달 */}
-      {showStatsModal && user.isAdmin && (
+      {showStatsModal && canAccessAdminMenu && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-xs">
           <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-3xl bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
@@ -2180,7 +2223,7 @@ const verseTextSizeClass =
         </div>
       )}
       {/* 관리자 전용: 인원 및 알림 관리 모달 */}
-      {showMembersModal && user.isAdmin && (
+      {showMembersModal && canAccessAdminMenu && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-xs">
           <div className="flex max-h-[88vh] w-full max-w-md flex-col rounded-3xl bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-center justify-between">
@@ -2220,6 +2263,7 @@ const verseTextSizeClass =
               ) : (
                 membersList
                   .filter(
+                    if (isLeader && user && m.group_name !== user.group) return false;
                     (m) =>
                       !memberSearch.trim() ||
                       m.name?.includes(memberSearch.trim()) ||
@@ -2242,9 +2286,9 @@ const verseTextSizeClass =
                                   {m.group_name}
                                 </span>
                                 <span className="text-sm font-bold text-slate-900">{m.name}</span>
-                                {m.is_admin && (
+                                {m.role && m.role !== "member" && (
                                   <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
-                                    관리자
+                                    {getRoleLabel(m.role)}
                                   </span>
                                 )}
                               </div>
@@ -2287,13 +2331,14 @@ const verseTextSizeClass =
                                 </label>
                                 <select
                                   value={memberForm.group_name}
+                                  disabled={isLeader}
                                   onChange={(e) =>
                                     setMemberForm((prev) => ({
                                       ...prev,
                                       group_name: e.target.value,
                                     }))
                                   }
-                                  className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                                 >
                                   {GROUP_OPTIONS.map((g) => (
                                   <option key={g} value={g}>
@@ -2337,20 +2382,32 @@ const verseTextSizeClass =
                               </div>
                             </div>
 
-                            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                              <input
-                                type="checkbox"
-                                checked={memberForm.is_admin}
+                            <div>
+                              <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
+                                등급
+                              </label>
+                              <select
+                                value={memberForm.role}
                                 onChange={(e) =>
                                   setMemberForm((prev) => ({
                                     ...prev,
-                                    is_admin: e.target.checked,
+                                    role: e.target.value as UserRole,
                                   }))
                                 }
-                                className="h-3.5 w-3.5 accent-amber-600"
-                              />
-                              관리자 권한 부여
-                            </label>
+                                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                              >
+                                {(canManageAll
+                                  ? ROLE_OPTIONS
+                                  : ROLE_OPTIONS.filter(
+                                      (r) => r.value === "leader" || r.value === "member"
+                                    )
+                                ).map((r) => (
+                                  <option key={r.value} value={r.value}>
+                                    {r.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
 
                             {/* 알림 설정 (구독 정보가 있을 때만 수정 가능) */}
                             {sub ? (
