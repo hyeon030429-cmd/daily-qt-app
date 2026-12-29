@@ -91,6 +91,13 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
 const getRoleLabel = (role?: string) =>
   ROLE_OPTIONS.find((r) => r.value === role)?.label || "셀원";
 
+const formatPhoneNumber = (value: string) => {
+  const digits = value.replace(/\D/g, "").slice(0, 11);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
+};
+
 const getRoleBadgeClass = (role?: string) => {
   if (role === "pastor") return "bg-red-100 text-red-700";
   if (role === "executive") return "bg-blue-100 text-blue-700";
@@ -170,6 +177,7 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
   const [confirmPinInput, setConfirmPinInput] = useState("");
   const [isChangingPin, setIsChangingPin] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [showInquiryModal, setShowInquiryModal] = useState(false);
   // 관리자 전용 출석 통계 & 엑셀 다운로드 상태
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showNotiModal, setShowNotiModal] = useState(false);
@@ -1205,9 +1213,11 @@ const handleDeleteReflection = async (reflectionId: number) => {
               <label className="mb-1 block text-xs font-semibold text-slate-700">전화번호</label>
               <input
                 type="tel"
+                inputMode="numeric"
+                maxLength={13}
                 placeholder="예) 010-1234-5678"
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value.replace(/[^0-9-]/g, ""))}
+                onChange={(e) => setPhoneInput(formatPhoneNumber(e.target.value))}
                 className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
               />
             </div>
@@ -1371,6 +1381,19 @@ const verseTextSizeClass =
                   >
                     <Smartphone className="h-4 w-4 text-slate-400" />
                     홈 화면에 앱 추가 안내
+                  </button>
+
+                  {/* 5. 오류 신고 및 문의 */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      setShowInquiryModal(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <MessageCircle className="h-4 w-4 text-slate-400" />
+                    오류 신고 및 문의
                   </button>
 
                   <div className="my-1 border-t border-slate-100" />
@@ -2156,6 +2179,39 @@ const verseTextSizeClass =
           </div>
         </div>
       )}
+      {/* 오류 신고 및 문의 모달 */}
+      {showInquiryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-5 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">오류 신고 및 문의</h3>
+              <button
+                type="button"
+                onClick={() => setShowInquiryModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4 text-sm leading-relaxed text-slate-700">
+              <p>
+                오류 신고와 기능 문의는{" "}
+                <strong className="font-bold text-slate-900">김강현 / 010-9631-0429</strong>
+                로 연락주시면 감사하겠습니다!
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowInquiryModal(false)}
+              className="mt-5 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              확인
+            </button>
+          </div>
+        </div>
+      )}
       {/* 관리자 전용: 묵상 출석 통계 & 엑셀 다운로드 모달 */}
       {showStatsModal && canAccessAdminMenu && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-xs">
@@ -2421,9 +2477,14 @@ const verseTextSizeClass =
                                 </label>
                                 <input
                                   type="tel"
+                                  inputMode="numeric"
+                                  maxLength={13}
                                   value={memberForm.phone}
                                   onChange={(e) =>
-                                    setMemberForm((prev) => ({ ...prev, phone: e.target.value }))
+                                    setMemberForm((prev) => ({
+                                      ...prev,
+                                      phone: formatPhoneNumber(e.target.value),
+                                    }))
                                   }
                                   placeholder="010-0000-0000"
                                   className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
