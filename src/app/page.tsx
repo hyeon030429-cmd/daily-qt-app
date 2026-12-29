@@ -243,7 +243,7 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
     setIsSavingMember(true);
     try {
       // 1) qt_users 업데이트
-      cconst { error: userErr } = await supabase
+      const { error: userErr } = await supabase
         .from("qt_users")
         .update({
           name: newName,
@@ -2262,13 +2262,14 @@ const verseTextSizeClass =
                 </div>
               ) : (
                 membersList
-                  .filter(
+                  .filter((m) => {
                     if (isLeader && user && m.group_name !== user.group) return false;
-                    (m) =>
+                    return (
                       !memberSearch.trim() ||
                       m.name?.includes(memberSearch.trim()) ||
                       m.group_name?.includes(memberSearch.trim())
-                  )
+                    );
+                  })
                   .map((m) => {
                     const sub = memberSubsMap[m.name];
                     const isEditing = editingMemberId === m.id;
