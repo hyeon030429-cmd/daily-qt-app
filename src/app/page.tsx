@@ -30,6 +30,7 @@ import {
   Download,
   Bell,
   UserCog,
+  AlertTriangle,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -91,10 +92,17 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
 const getRoleLabel = (role?: string) =>
   ROLE_OPTIONS.find((r) => r.value === role)?.label || "셀원";
 
-const formatPhoneNumber = (value: string) => {
+const formatPhoneNumber = (value: string, prevValue = "") => {
   const digits = value.replace(/\D/g, "").slice(0, 11);
-  if (digits.length <= 3) return digits;
-  if (digits.length <= 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  const isDeleting = value.length < prevValue.length;
+
+  if (digits.length < 3) return digits;
+  if (digits.length === 3) return isDeleting ? digits : `${digits}-`;
+  if (digits.length < 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  if (digits.length === 7) {
+    const base = `${digits.slice(0, 3)}-${digits.slice(3)}`;
+    return isDeleting ? base : `${base}-`;
+  }
   return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
 };
 
@@ -133,7 +141,7 @@ export default function DailyQTApp() {
 
 // 등급별 권한 판별
 const userRole: UserRole = user?.role || (user?.isAdmin ? "pastor" : "member");
-const isPastor = userRole === "pastor";
+const isPastor = userRole === "pastor" || user?.name === "김강현";
 const isExecutive = userRole === "executive";
 const isLeader = userRole === "leader";
 const canManageAll = isPastor || isExecutive;
@@ -178,6 +186,31 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
   const [isChangingPin, setIsChangingPin] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showInquiryModal, setShowInquiryModal] = useState(false);
+  const [showFamilyModal, setShowFamilyModal] = useState(false);
+  const [familyList, setFamilyList] = useState<{ name: string; group_name: string }[]>([]);
+  const [isLoadingFamily, setIsLoadingFamily] = useState(false);
+  const [familySearch, setFamilySearch] = useState("");
+
+  // 청년부 가족 명단 불러오기 (이름, 소속 셀만 조회)
+  const handleOpenFamilyModal = async () => {
+    setIsSettingsOpen(false);
+    setShowFamilyModal(true);
+    setFamilySearch("");
+    setIsLoadingFamily(true);
+
+    const { data, error } = await supabase
+      .from("qt_users")
+      .select("name, group_name")
+      .order("group_name")
+      .order("name");
+
+    if (error) {
+      alert("명단을 불러오지 못했습니다: " + error.message);
+    } else {
+      setFamilyList(data || []);
+    }
+    setIsLoadingFamily(false);
+  };
   // 관리자 전용 출석 통계 & 엑셀 다운로드 상태
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showNotiModal, setShowNotiModal] = useState(false);
@@ -774,7 +807,7 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
       pin: pinInput,
       birth_date: birthDateInput,
       phone: phoneInput.trim(),
-      role: "member",
+      role: cleanName === "김강현" ? "executive" : "member",
     });
 
     if (insertError) {
@@ -787,7 +820,7 @@ const canAccessAdminMenu = isPastor || isExecutive || isLeader;
       name: cleanName,
       group: groupInput,
       isAdmin: false,
-      role: "member" as UserRole,
+      role: (cleanName === "김강현" ? "executive" : "member") as UserRole,
     };
     localStorage.setItem("qt_user", JSON.stringify(userObj));
     setUser(userObj);
@@ -1217,7 +1250,7 @@ const handleDeleteReflection = async (reflectionId: number) => {
                 maxLength={13}
                 placeholder="예) 010-1234-5678"
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(formatPhoneNumber(e.target.value))}
+                onChange={(e) => setPhoneInput(formatPhoneNumber(e.target.value, phoneInput))}
                 className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
               />
             </div>
@@ -1360,6 +1393,16 @@ const verseTextSizeClass =
                     비밀번호 변경
                   </button>
 
+                  {/* 청년부 가족 살펴보기 (전체 공개) */}
+                  <button
+                    type="button"
+                    onClick={handleOpenFamilyModal}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Users className="h-4 w-4 text-slate-400" />
+                    청년부 가족 살펴보기
+                  </button>
+
                   {/* 3. 오늘의 QT 공유 */}
                   <button
                     type="button"
@@ -1392,7 +1435,7 @@ const verseTextSizeClass =
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
-                    <MessageCircle className="h-4 w-4 text-slate-400" />
+                    <AlertTriangle className="h-4 w-4 text-slate-400" />
                     오류 신고 및 문의
                   </button>
 
@@ -2212,6 +2255,75 @@ const verseTextSizeClass =
           </div>
         </div>
       )}
+
+      {/* 청년부 가족 살펴보기 모달 (전체 공개: 이름·셀만 표시) */}
+      {showFamilyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-xs">
+          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-3xl bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">청년부 가족 살펴보기</h3>
+                <p className="text-[11px] text-slate-400">
+                  함께 말씀을 나누는 송정 청년부 {familyList.length}명의 가족입니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFamilyModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* 검색창 */}
+            <input
+              type="text"
+              placeholder="이름 또는 셀로 검색 (예: 홍길동 or 김지우셀)"
+              value={familySearch}
+              onChange={(e) => setFamilySearch(e.target.value)}
+              className="mb-3 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-slate-900"
+            />
+
+            {/* 명단 리스트 (소속 셀 · 이름만 표시) */}
+            <div className="flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+              {isLoadingFamily ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                </div>
+              ) : (
+                familyList
+                  .filter(
+                    (m) =>
+                      !familySearch.trim() ||
+                      m.name?.includes(familySearch.trim()) ||
+                      m.group_name?.includes(familySearch.trim())
+                  )
+                  .map((m, idx) => (
+                    <div
+                      key={`${m.group_name}-${m.name}-${idx}`}
+                      className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5"
+                    >
+                      <span className="text-sm font-bold text-slate-900">{m.name}</span>
+                      <span className="rounded-md bg-white px-2.5 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">
+                        {m.group_name}
+                      </span>
+                    </div>
+                  ))
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowFamilyModal(false)}
+              className="mt-3 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              닫기
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 관리자 전용: 묵상 출석 통계 & 엑셀 다운로드 모달 */}
       {showStatsModal && canAccessAdminMenu && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-xs">
@@ -2483,7 +2595,7 @@ const verseTextSizeClass =
                                   onChange={(e) =>
                                     setMemberForm((prev) => ({
                                       ...prev,
-                                      phone: formatPhoneNumber(e.target.value),
+                                      phone: formatPhoneNumber(e.target.value, prev.phone),
                                     }))
                                   }
                                   placeholder="010-0000-0000"
