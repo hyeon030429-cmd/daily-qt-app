@@ -2739,28 +2739,31 @@ const verseTextSizeClass =
                     <table className="w-full text-left text-xs">
                       <thead className="sticky top-0 bg-slate-50 text-[11px] font-semibold text-slate-500">
                         <tr>
-                          <th className="px-3 py-2.5">순위</th>
-                          <th className="px-3 py-2.5">이름</th>
-                          <th className="px-3 py-2.5 text-right">
+                          <th className="whitespace-nowrap px-2.5 py-2.5">순위</th>
+                          <th className="whitespace-nowrap px-2.5 py-2.5">이름</th>
+                          <th className="whitespace-nowrap px-2.5 py-2.5">셀</th>
+                          <th className="whitespace-nowrap px-2.5 py-2.5 text-right">
                             {statsMonth === "ALL" ? "기간 출석" : `${statsMonth.slice(5)}월`}
                           </th>
-                          <th className="px-3 py-2.5 text-right">총 누적</th>
+                          <th className="whitespace-nowrap px-2.5 py-2.5 text-right">총 누적</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {attendanceStats.map((row, idx) => (
                           <tr key={`${row.group_name}-${row.author_name}`}>
-                            <td className="px-3 py-2.5 font-bold text-slate-500">{idx + 1}</td>
-                            <td className="px-3 py-2.5">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-slate-900">{row.author_name}</span>
-                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                  {row.group_name}
-                                </span>
-                              </div>
+                            <td className="px-2.5 py-2.5 font-bold text-slate-500">{idx + 1}</td>
+                            <td className="whitespace-nowrap px-2.5 py-2.5 font-bold text-slate-900">
+                              {row.author_name}
                             </td>
-                            <td className="px-3 py-2.5 text-right font-bold text-amber-600">{row.monthCount}일</td>
-                            <td className="px-3 py-2.5 text-right font-semibold text-slate-700">{row.totalCount}일</td>
+                            <td className="whitespace-nowrap px-2.5 py-2.5 text-slate-600">
+                              {row.group_name}
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-bold text-amber-600">
+                              {row.monthCount}일
+                            </td>
+                            <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold text-slate-700">
+                              {row.totalCount}일
+                            </td>
                           </tr>
                         ))}
                       </tbody>
