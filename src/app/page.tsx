@@ -1413,6 +1413,8 @@ const verseTextSizeClass =
                     오늘의 QT 링크 공유
                   </button>
 
+                  <div className="my-1 border-t border-slate-100" />
+
                   {/* 4. 홈 화면 앱 추가 안내 */}
                   <button
                     type="button"
@@ -1443,35 +1445,14 @@ const verseTextSizeClass =
                   {/* 관리자 전용: 묵상 출석 통계 · 엑셀 다운로드 */}
                   {canAccessAdminMenu && (
                     <>
-                      {isLeader ? (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenMembersModal("members")}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                        >
-                          <UserCog className="h-4 w-4 text-amber-600" />
-                          내 셀 관리 (인원 · 출석)
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenMembersModal("stats")}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                          >
-                            <BarChart3 className="h-4 w-4 text-amber-600" />
-                            묵상 출석 통계 · 엑셀
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenMembersModal("members")}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                          >
-                            <UserCog className="h-4 w-4 text-amber-600" />
-                            인원 · 알림 관리
-                          </button>
-                        </>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenMembersModal("members")}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                      >
+                        <UserCog className="h-4 w-4 text-amber-600" />
+                        {isLeader ? "내 셀 관리 (인원 · 출석)" : "인원 · 알림 · 출석 관리"}
+                      </button>
                       <div className="my-1 border-t border-slate-100" />
                     </>
                   )}
@@ -2279,7 +2260,7 @@ const verseTextSizeClass =
             {/* 검색창 */}
             <input
               type="text"
-              placeholder="이름 또는 셀로 검색 (예: 홍길동 or 김지우셀)"
+              placeholder="이름 또는 셀로 검색 (예: 홍길동 or 000셀)"
               value={familySearch}
               onChange={(e) => setFamilySearch(e.target.value)}
               className="mb-3 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-slate-900"
@@ -2770,7 +2751,14 @@ const verseTextSizeClass =
                         {attendanceStats.map((row, idx) => (
                           <tr key={`${row.group_name}-${row.author_name}`}>
                             <td className="px-3 py-2.5 font-bold text-slate-500">{idx + 1}</td>
-                            <td className="px-3 py-2.5 font-bold text-slate-900">{row.author_name}</td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-slate-900">{row.author_name}</span>
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  {row.group_name}
+                                </span>
+                              </div>
+                            </td>
                             <td className="px-3 py-2.5 text-right font-bold text-amber-600">{row.monthCount}일</td>
                             <td className="px-3 py-2.5 text-right font-semibold text-slate-700">{row.totalCount}일</td>
                           </tr>
